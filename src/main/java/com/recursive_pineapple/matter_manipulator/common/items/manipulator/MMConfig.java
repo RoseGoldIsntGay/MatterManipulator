@@ -16,6 +16,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PendingAction;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicRef;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -30,6 +31,9 @@ public class MMConfig {
     public Shape shape = Shape.LINE;
 
     public Location coordA, coordB, coordC;
+    /** Copying mode only: when set, this is copied instead of the region between coord A and coord B. */
+    @Nullable
+    public SchematicRef schematic;
     // these are used to determine which blocks are being moved
     // if any are non-null, then the corresponding block is being moved
     public Vector3i coordAOffset, coordBOffset, coordCOffset;
@@ -69,6 +73,27 @@ public class MMConfig {
      * When true, AE patterns from the copied interfaces will be applied to the pasted interfaces
      */
     public boolean shouldCopyAEPatterns = false;
+
+    public boolean usesSchematic() {
+        return schematic != null && placeMode == PlaceMode.COPYING;
+    }
+
+    /**
+     * Gets the first corner of what's being copied or moved.
+     * Schematics have their own coordinate space, but count as being in the same world as the paste location.
+     */
+    public Location getSourceA() {
+        if (!usesSchematic()) return coordA;
+
+        return coordC == null ? null : new Location(coordC.worldId, 0, 0, 0);
+    }
+
+    /** Gets the second corner of what's being copied or moved. See {@link #getSourceA()}. */
+    public Location getSourceB() {
+        if (!usesSchematic()) return coordB;
+
+        return coordC == null ? null : new Location(coordC.worldId, schematic.sizeX - 1, schematic.sizeY - 1, schematic.sizeZ - 1);
+    }
 
     public Location getCoordA(World world, Vector3i lookingAt) {
         if (coordAOffset == null) {
@@ -237,6 +262,9 @@ public class MMConfig {
     }
 
     public VoxelAABB getPasteVisualDeltas(World world, boolean transform) {
+        Location coordA = getSourceA();
+        Location coordB = getSourceB();
+
         if (!Location.areCompatible(coordA, coordB, coordC)) return null;
         if (world != null && coordA.worldId != world.provider.dimensionId) return null;
 
@@ -274,6 +302,7 @@ public class MMConfig {
         result = prime * result + ((coordA == null) ? 0 : coordA.hashCode());
         result = prime * result + ((coordB == null) ? 0 : coordB.hashCode());
         result = prime * result + ((coordC == null) ? 0 : coordC.hashCode());
+        result = prime * result + ((schematic == null) ? 0 : schematic.hashCode());
         result = prime * result + ((coordAOffset == null) ? 0 : coordAOffset.hashCode());
         result = prime * result + ((coordBOffset == null) ? 0 : coordBOffset.hashCode());
         result = prime * result + ((coordCOffset == null) ? 0 : coordCOffset.hashCode());
@@ -319,6 +348,9 @@ public class MMConfig {
         if (coordC == null) {
             if (other.coordC != null) return false;
         } else if (!coordC.equals(other.coordC)) return false;
+        if (schematic == null) {
+            if (other.schematic != null) return false;
+        } else if (!schematic.equals(other.schematic)) return false;
         if (coordAOffset == null) {
             if (other.coordAOffset != null) return false;
         } else if (!coordAOffset.equals(other.coordAOffset)) return false;

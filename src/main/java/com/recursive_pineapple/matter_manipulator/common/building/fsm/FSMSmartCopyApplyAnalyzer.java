@@ -96,7 +96,7 @@ public class FSMSmartCopyApplyAnalyzer extends FSM<FSMSmartCopyApplyAnalyzer.Sta
         PendingBlock block = blockIterator.next();
 
         if (Mods.GregTech.isModLoaded() && state.config.replaceCribsWithProxies && state.hasCap(ItemMatterManipulator.ALLOW_SMART_COPY)) {
-            applySmartCopyCrib(world, block, state.config.coordA, proxySpec);
+            applySmartCopyCrib(world, block, state.config.getSourceA(), proxySpec);
         }
 
         if (Mods.AppliedEnergistics2.isModLoaded() && block.ae instanceof AEAnalysisResult ae && ae.mAEParts != null) {
@@ -105,7 +105,7 @@ public class FSMSmartCopyApplyAnalyzer extends FSM<FSMSmartCopyApplyAnalyzer.Sta
             }
 
             if (state.config.interfaceCopyMode == MMState.InterfaceCopyMode.CONVERT_TO_P2P) {
-                applySmartCopyP2P(world, block, state.config.coordA, ae.mAEParts);
+                applySmartCopyP2P(world, block, state.config.getSourceA(), ae.mAEParts);
             }
         }
 

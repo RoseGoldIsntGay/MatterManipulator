@@ -97,6 +97,27 @@ public class GlobalMMConfig {
         @Config.Name("MK3 Block Place Speed")
         @Config.RequiresMcRestart
         public static int mk3BlocksPerPlace;
+
+        @Config.Comment("The most blocks (including air) that a schematic loaded into a manipulator can have. Server only.")
+        @Config.DefaultInt(4_194_304)
+        @Config.RangeInt(min = 1, max = 67_108_864)
+        @Config.Name("Max Schematic Volume")
+        public static int maxSchematicVolume;
+
+        @Config.Comment("The largest schematic that players can upload, in KiB after compression. Server only.")
+        @Config.DefaultInt(4_096)
+        @Config.RangeInt(min = 1, max = 65_536)
+        @Config.Name("Max Schematic Upload Size (KiB)")
+        public static int maxSchematicKiB;
+
+        @Config.Comment({
+            "How much space the uploaded schematics can take up in the save, in MiB. Server only.",
+            "The schematics that were unused for the longest are deleted when there are too many. They have to be loaded into the manipulator again."
+        })
+        @Config.DefaultInt(256)
+        @Config.RangeInt(min = 1, max = 65_536)
+        @Config.Name("Schematic Storage (MiB)")
+        public static int schematicStorageMiB;
     }
 
     public static boolean DEVENV = false;

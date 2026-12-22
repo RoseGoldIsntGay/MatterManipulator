@@ -27,6 +27,10 @@ public class ProxiedWorld extends World {
     public int airX, airY, airZ;
 
     public ProxiedWorld(World world) {
+        this(world, world.provider);
+    }
+
+    protected ProxiedWorld(World world, WorldProvider provider) {
         super(new ISaveHandler() {
 
             @Override
@@ -70,7 +74,7 @@ public class ProxiedWorld extends World {
             public File getWorldDirectory() {
                 return null;
             }
-        }, "DUMMY_DIMENSION", world.provider, new WorldSettings(new WorldInfo(new NBTTagCompound())), new Profiler());
+        }, "DUMMY_DIMENSION", provider, new WorldSettings(new WorldInfo(new NBTTagCompound())), new Profiler());
 
         this.rand = new XSTR();
         this.world = world;

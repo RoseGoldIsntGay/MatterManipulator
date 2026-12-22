@@ -8,6 +8,7 @@ import java.util.List;
 import net.minecraft.block.Block;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
@@ -22,6 +23,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Trans
 import com.recursive_pineapple.matter_manipulator.common.utils.BigItemStack;
 
 import codechicken.lib.vec.BlockCoord;
+import codechicken.microblock.MicroMaterialRegistry;
 import codechicken.multipart.MultiPartRegistry;
 import codechicken.multipart.TMultiPart;
 import codechicken.multipart.TSlottedPart;
@@ -99,6 +101,36 @@ public class MultipartAnalysisResult implements ITileAnalysisIntegration {
         for (int i = 0; i < partList.size(); i++) {
             result.parts[i] = capturePart(partList.get(i));
         }
+
+        return result;
+    }
+
+    /**
+     * Creates microblocks that don't exist in a world. What they cost is worked out here, not taken from the NBT.
+     *
+     * @param list The {id, material, shape} of each one
+     * @return null if there are none that can be placed
+     */
+    public static MultipartAnalysisResult fromMicroblocks(NBTTagList list) {
+        List<PartData> parts = new ArrayList<>();
+
+        for (int i = 0; i < list.tagCount(); i++) {
+            NBTTagCompound nbt = list.getCompoundTagAt(i);
+
+            // unknown materials get replaced with another one
+            if (MicroMaterialRegistry.getMaterial(nbt.getString("material")) == null) continue;
+
+            TMultiPart part = MultiPartRegistry.loadPart(nbt.getString("id"), nbt);
+            if (part == null) continue;
+
+            part.load(nbt);
+            parts.add(capturePart(part));
+        }
+
+        if (parts.isEmpty()) return null;
+
+        MultipartAnalysisResult result = new MultipartAnalysisResult();
+        result.parts = parts.toArray(new PartData[0]);
 
         return result;
     }

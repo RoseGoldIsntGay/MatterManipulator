@@ -398,7 +398,8 @@ public class MMRenderer {
                     drawRulers(new Location(player.worldObj, lookingAt), false, event.partialTicks);
 
                     if (paste != null && paste.isInWorld(player.worldObj)) {
-                        state.config.arraySpan = state.config.getArrayMult(player.worldObj, sourceA, sourceB, paste, lookingAt);
+                        state.config.arraySpan = state.config
+                            .getArrayMult(player.worldObj, state.config.getSourceA(), state.config.getSourceB(), paste, lookingAt);
                     }
 
                     break;
@@ -417,7 +418,9 @@ public class MMRenderer {
         boolean isSourceBValid = sourceB != null && sourceB.isInWorld(player.worldObj);
         boolean isPasteValid = paste != null && paste.isInWorld(player.worldObj);
 
-        boolean isValid = isSourceAValid && isSourceBValid && isPasteValid;
+        boolean isSchematic = state.config.usesSchematic();
+
+        boolean isValid = (isSchematic || isSourceAValid && isSourceBValid) && isPasteValid;
 
         if (!isValid && wasValid) {
             clear(player);
@@ -432,7 +435,7 @@ public class MMRenderer {
         BoxRenderer.INSTANCE.start(event.partialTicks);
 
         try {
-            if (isSourceAValid && isSourceBValid) {
+            if (!isSchematic && isSourceAValid && isSourceBValid) {
                 Objects.requireNonNull(sourceA);
                 Objects.requireNonNull(sourceB);
 

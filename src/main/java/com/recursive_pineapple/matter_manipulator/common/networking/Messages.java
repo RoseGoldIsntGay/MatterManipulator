@@ -42,6 +42,8 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Transform;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicChunk;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicTransfers;
 import com.recursive_pineapple.matter_manipulator.common.uplink.IUplinkMulti;
 import com.recursive_pineapple.matter_manipulator.common.uplink.MTEMMUplink;
 import com.recursive_pineapple.matter_manipulator.common.uplink.UplinkState;
@@ -98,6 +100,7 @@ public enum Messages {
     SetA(server(locationPacket((player, stack, manipulator, state, location) -> {
         state.config.coordA = new Location(player.worldObj, location);
         state.config.cableCorners = null;
+        clearSchematic(state);
     }))),
     MoveA(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MOVING_COORDS;
@@ -108,6 +111,7 @@ public enum Messages {
     SetB(server(locationPacket((player, stack, manipulator, state, location) -> {
         state.config.coordB = new Location(player.worldObj, location);
         state.config.cableCorners = null;
+        clearSchematic(state);
     }))),
     MoveB(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MOVING_COORDS;
@@ -212,6 +216,7 @@ public enum Messages {
         state.config.coordBOffset = null;
         state.config.coordCOffset = null;
         state.config.cableCorners = null;
+        clearSchematic(state);
     }))),
     AddCableCorner(server(locationPacket((player, stack, manipulator, state, location) -> {
         ItemMatterManipulator.addCableCorner(state, location);
@@ -233,6 +238,19 @@ public enum Messages {
         state.config.action = PendingAction.MARK_COPY_A;
         state.config.coordA = null;
         state.config.coordB = null;
+        state.config.schematic = null;
+    }))),
+    /** Loads a schematic into the held manipulator. */
+    SchematicUpload(server(schematicPacket(SchematicTransfers::onUpload))),
+    RequestSchematic(server(simple((player, stack, manipulator, state) -> {
+        SchematicTransfers.onRequest(player, state);
+    }))),
+    SchematicDownload(client(schematicPacket((player, chunk) -> {
+        if (SchematicTransfers.onDownload(player, chunk)) MMRenderer.markNeedsReanalysis();
+    }))),
+    ClearSchematic(server(simple((player, stack, manipulator, state) -> {
+        state.config.schematic = null;// there's nothing left to paste
+        if (state.config.action == PendingAction.MARK_PASTE) state.config.action = null;
     }))),
     MarkCut(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MARK_CUT_A;
@@ -459,6 +477,11 @@ public enum Messages {
     })),
 
     ;
+
+    /** Other modes have their own use for the coordinates, which shouldn't affect the schematic. */
+    private static void clearSchematic(MMState state) {
+        if (state.config.placeMode == PlaceMode.COPYING) state.config.schematic = null;
+    }
 
     private ISimplePacketHandler<? extends SimplePacket> handler;
 
@@ -1027,6 +1050,67 @@ public enum Messages {
                     packet.location = CoordinatePacker.pack(v.x, v.y, v.z);
                 }
 
+                return packet;
+            }
+        };
+    }
+
+    private static class SchematicPacket extends SimplePacket {
+
+        public SchematicChunk chunk;
+
+        public SchematicPacket(Messages message) {
+            super(message);
+        }
+
+        @Override
+        public void encode(ByteBuf buffer) {
+            ByteBufUtils.writeUTF8String(buffer, chunk.id);
+            ByteBufUtils.writeUTF8String(buffer, chunk.name);
+            buffer.writeInt(chunk.index);
+            buffer.writeInt(chunk.total);
+            buffer.writeInt(chunk.bytes.length);
+            buffer.writeBytes(chunk.bytes);
+        }
+
+        @Override
+        public MMPacket decode(ByteBuf buffer) {
+            SchematicPacket message = new SchematicPacket(super.message);
+
+            String id = ByteBufUtils.readUTF8String(buffer);
+            String name = ByteBufUtils.readUTF8String(buffer);
+            int index = buffer.readInt();
+            int total = buffer.readInt();
+            int length = buffer.readInt();
+
+            if (length < 0 || length > buffer.readableBytes()) throw new IllegalArgumentException("Invalid schematic chunk length: " + length);
+
+            byte[] bytes = new byte[length];
+            buffer.readBytes(bytes);
+
+            message.chunk = new SchematicChunk(id, name, index, total, bytes);
+
+            return message;
+        }
+
+        @Override
+        public String toString() {
+            return "SchematicPacket [message=" + message + ", chunk=" + chunk + "]";
+        }
+    }
+
+    private static ISimplePacketHandler<SchematicPacket> schematicPacket(BiConsumer<EntityPlayer, SchematicChunk> handler) {
+        return new ISimplePacketHandler<SchematicPacket>() {
+
+            @Override
+            public void handle(EntityPlayer player, SchematicPacket packet) {
+                handler.accept(player, packet.chunk);
+            }
+
+            @Override
+            public SchematicPacket getNewPacket(Messages message, @Nullable Object value) {
+                SchematicPacket packet = new SchematicPacket(message);
+                packet.chunk = (SchematicChunk) value;
                 return packet;
             }
         };

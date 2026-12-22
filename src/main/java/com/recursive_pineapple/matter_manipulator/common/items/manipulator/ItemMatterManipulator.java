@@ -96,6 +96,7 @@ import com.recursive_pineapple.matter_manipulator.GlobalMMConfig;
 import com.recursive_pineapple.matter_manipulator.MMMod;
 import com.recursive_pineapple.matter_manipulator.client.gui.DirectionDrawable;
 import com.recursive_pineapple.matter_manipulator.client.gui.RadialMenuBuilder;
+import com.recursive_pineapple.matter_manipulator.client.gui.SchematicScreen;
 import com.recursive_pineapple.matter_manipulator.common.building.BlockSpec;
 import com.recursive_pineapple.matter_manipulator.common.building.IBuildable;
 import com.recursive_pineapple.matter_manipulator.common.building.InteropConstants;
@@ -117,6 +118,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
 import com.recursive_pineapple.matter_manipulator.common.networking.Messages;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicStore;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods.Names;
@@ -586,8 +588,12 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             }
 
             if (state.config.placeMode == PlaceMode.COPYING) {
-                addInfoLine(desc, "mm.tooltip.copying.copy_a", state.config.coordA);
-                addInfoLine(desc, "mm.tooltip.copying.copy_b", state.config.coordB);
+                if (state.config.schematic != null) {
+                    addInfoLine(desc, "mm.tooltip.copying.schematic", state.config.schematic);
+                } else {
+                    addInfoLine(desc, "mm.tooltip.copying.copy_a", state.config.coordA);
+                    addInfoLine(desc, "mm.tooltip.copying.copy_b", state.config.coordB);
+                }
 
                 addInfoLine(desc, "mm.tooltip.paste", state.config.coordC);
 
@@ -1161,7 +1167,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
     private void onMarkArray(World world, EntityPlayer player, ItemStack stack, MMState state) {
         Vector3i lookingAt = MMUtils.getLookingAtLocation(player);
 
-        if (!Location.areCompatible(state.config.coordA, state.config.coordB)) {
+        if (!state.config.usesSchematic() && !Location.areCompatible(state.config.coordA, state.config.coordB)) {
             sendErrorToPlayer(player, "mm.info.error.cannot_mark_copy");
             state.config.arraySpan = null;
             return;
@@ -1174,7 +1180,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
         }
 
         state.config.arraySpan = state.config
-            .getArrayMult(world, state.config.coordA, state.config.coordB, state.config.coordC, lookingAt);
+            .getArrayMult(world, state.config.getSourceA(), state.config.getSourceB(), state.config.coordC, lookingAt);
     }
 
     /**
@@ -1281,6 +1287,11 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
     private void tickScheduledBuild(ItemStack stack, EntityPlayer player, int ticksUsed, MMState state, int placeTicks) {
         if (ticksUsed < 10) return;
         if (ticksUsed == 10) {
+            if (state.config.usesSchematic() && SchematicStore.get(player.worldObj, state.config.schematic.id) == null) {
+                sendErrorToPlayer(player, "mm.schematic.error.missing", state.config.schematic.name);
+                return;
+            }
+
             if (state.config.placeMode == PlaceMode.CABLES && Mods.GregTech.isModLoaded()) {
                 Byte sprayColour = MMUtils.getOffhandSprayColour(player);
 
@@ -1787,6 +1798,13 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 .label(StatCollector.translateToLocal("mm.gui.mark_copy"))
                 .onClicked(() -> {
                     Messages.MarkCopy.sendToServer();
+                })
+            .done()
+            .option()
+                .label(StatCollector.translateToLocal("mm.gui.load_schematic"))
+                // the simpler handlers close the open screen afterwards
+                .onClicked((menu, option, mouseButton, doubleClicked) -> {
+                    SchematicScreen.open(initialState.config.schematic);
                 })
             .done()
             .branch()

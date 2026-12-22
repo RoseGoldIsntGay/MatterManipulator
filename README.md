@@ -43,6 +43,8 @@ The fourth mode allows you to move a section of blocks from one area to another.
 
 The fifth mode allows you to copy + paste areas of machines. Currently, it only supports basic blocks, GT machines, and AE machines. It's possible to add more integrations, but I didn't think it was worth the effort. I'll take contributions if anyone wants to add support for a mod. Additionally, you can rotate, flip, or stack the copied blocks. You can edit the stack size by either clicking 'Edit Stack' then clicking 'Mark', or you can edit it in the edit transform screen.
 
+Copying mode can also paste a schematic instead of an area. 'Load Schematic' lists the `.schematic` files in `.minecraft/schematics` on your own computer (also when playing on a server), and has a textbox for the output of the 'Copy blueprint' button in [GTNH Blueprint](https://github.com/philipxjm/gtnh-blueprint). After that it works like any other copy, including rotating, stacking, and planning. As with any other copy, the air in the schematic replaces existing blocks unless the remove mode prevents it. Schematics only load blocks, ArchitectureCraft shapes, and microblocks: GT machines, AE cables, doors, and beds are skipped, and the contents and settings of other tile entities are not copied.
+
 The final mode (although this is more of a global setting), is the remove mode. This will let you configure which existing blocks should be removed, if any. You can remove no blocks, replaceable blocks only (grass, leaves, etc), or all blocks.
 
 ## Block Placing & Removing

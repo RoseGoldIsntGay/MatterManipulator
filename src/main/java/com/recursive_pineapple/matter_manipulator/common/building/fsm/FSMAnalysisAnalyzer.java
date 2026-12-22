@@ -68,6 +68,8 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
     }
 
     public final World world;
+    /** The world that the source blocks are in, or null if a schematic is being copied and it's missing. */
+    public final World sourceWorld;
     public final MMState state;
     public final List<PendingBlock> blocks;
 
@@ -89,6 +91,7 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
         super(State.CHECK_VALIDITY, State.FINISH);
 
         this.world = world;
+        this.sourceWorld = state.getSourceWorld(world);
         this.state = state;
         this.blocks = blocks;
     }
@@ -109,8 +112,8 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
 
     @FSM.Transition(from = State.NAMES.CHECK_VALIDITY, to = State.NAMES.FINISH)
     protected boolean invalidCoordinates() {
-        Location coordA = state.config.coordA;
-        return !Location.areCompatible(coordA, state.config.coordB, state.config.coordC) || !coordA.isInWorld(world);
+        Location coordA = state.config.getSourceA();
+        return sourceWorld == null || !Location.areCompatible(coordA, state.config.getSourceB(), state.config.coordC) || !coordA.isInWorld(world);
     }
 
     @FSM.Transition(from = State.NAMES.CHECK_VALIDITY, to = State.NAMES.INIT_REGION)
@@ -121,7 +124,7 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
     @FSM.Event(State.NAMES.INIT_REGION)
     protected boolean initRegionAnalyzer() {
         boolean checkTiles = state.config.placeMode == MMState.PlaceMode.COPYING;
-        regionAnalyzer = new FSMRegionAnalyzer(world, state.config.coordA, state.config.coordB, checkTiles, blocks);
+        regionAnalyzer = new FSMRegionAnalyzer(sourceWorld, state.config.getSourceA(), state.config.getSourceB(), checkTiles, blocks);
         getScheduler().scheduleWork(regionAnalyzer);
         return true;
     }
@@ -180,7 +183,7 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
 
     @FSM.Event(State.NAMES.INIT_SMART_COPY)
     protected boolean initSmartCopyAnalyzer() {
-        smartCopyApplyAnalyzer = new FSMSmartCopyApplyAnalyzer(world, state, blocks);
+        smartCopyApplyAnalyzer = new FSMSmartCopyApplyAnalyzer(sourceWorld, state, blocks);
         getScheduler().scheduleWork(smartCopyApplyAnalyzer);
         return true;
     }

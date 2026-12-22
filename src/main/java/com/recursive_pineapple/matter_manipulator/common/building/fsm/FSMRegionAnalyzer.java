@@ -12,6 +12,7 @@ import com.recursive_pineapple.matter_manipulator.common.building.BlockSpec;
 import com.recursive_pineapple.matter_manipulator.common.building.PendingBlock;
 import com.recursive_pineapple.matter_manipulator.common.building.PendingMove;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Location;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicWorld;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.FSM;
 import com.recursive_pineapple.matter_manipulator.common.utils.voxels.BoundingBoxIterator;
@@ -96,6 +97,14 @@ public class FSMRegionAnalyzer extends FSM<FSMRegionAnalyzer.State, FSMRegionAna
         if (!voxelIterator.hasNext()) return true;
 
         Vector3i voxel = voxelIterator.next();
+
+        if (world instanceof SchematicWorld schematic) {
+            PendingBlock pending = schematic.analyze(voxel.x, voxel.y, voxel.z);
+
+            if (pending != null) blocks.add(pending);
+
+            return true;
+        }
 
         BlockSpec spec = BlockSpec.fromBlock(null, world, voxel.x, voxel.y, voxel.z);
 

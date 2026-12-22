@@ -1438,17 +1438,26 @@ public class MMUtils {
     ) {
         state = state.clone();
 
-        if (!Location.areCompatible(state.config.coordA, state.config.coordB)) {
+        boolean schematic = state.config.usesSchematic();
+
+        if (!schematic && !Location.areCompatible(state.config.coordA, state.config.coordB)) {
             sendErrorToPlayer(player, "mm.info.error.must_have_copy_region");
             return;
         }
 
+        if (schematic && state.getSourceWorld(player.worldObj) == null) {
+            sendErrorToPlayer(player, "mm.schematic.error.missing", state.config.schematic.name);
+            return;
+        }
+
+        Location source = schematic ? new Location(player.worldObj, 0, 0, 0) : state.config.coordA;
+
         if ((flags & PLAN_ALL) != 0) {
-            if (!Location.areCompatible(state.config.coordA, state.config.coordC)) {
-                state.config.coordC = state.config.coordA.clone();
+            if (!Location.areCompatible(source, state.config.coordC)) {
+                state.config.coordC = source.clone();
             }
         } else {
-            if (!Location.areCompatible(state.config.coordA, state.config.coordC)) {
+            if (!Location.areCompatible(source, state.config.coordC)) {
                 sendErrorToPlayer(player, "mm.info.error.must_have_paste_region");
                 return;
             }
@@ -1553,7 +1562,7 @@ public class MMUtils {
                 if (!requiredItems.isEmpty()) {
                     state.uplink.submitPlan(
                         player,
-                        state.config.coordA.toString(),
+                        schematic ? state.config.schematic.name : state.config.coordA.toString(),
                         requiredItems,
                         (flags & PLAN_AUTO_SUBMIT) != 0
                     );

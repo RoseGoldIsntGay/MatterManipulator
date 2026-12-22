@@ -89,6 +89,9 @@ import com.recursive_pineapple.matter_manipulator.common.persist.NBTJsonAdapter;
 import com.recursive_pineapple.matter_manipulator.common.persist.StaticEnumJsonAdapter;
 import com.recursive_pineapple.matter_manipulator.common.persist.UIDJsonAdapter;
 import com.recursive_pineapple.matter_manipulator.common.persist.WeightedListJsonAdapter;
+import com.recursive_pineapple.matter_manipulator.common.schematic.Schematic;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicStore;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicWorld;
 import com.recursive_pineapple.matter_manipulator.common.uplink.IUplinkMulti;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods;
@@ -375,6 +378,20 @@ public class MMState {
     // #region Pending blocks
 
     /**
+     * Gets the world that the copied or moved blocks are in.
+     *
+     * @return null if a schematic is being copied and it isn't available (yet)
+     */
+    @Nullable
+    public World getSourceWorld(World world) {
+        if (!config.usesSchematic()) return world;
+
+        Schematic schematic = SchematicStore.get(world, config.schematic.id);
+
+        return schematic == null ? null : new SchematicWorld(world, schematic);
+    }
+
+    /**
      * Gets the pending blocks for this manipulator.
      * Note: moving uses a special algorithm, so its value returned here should only be used for drawing the hints.
      *
@@ -427,11 +444,15 @@ public class MMState {
      */
     @Deprecated
     private List<PendingBlock> getAnalysis(World world, DistanceFilter filter) {
-        Location coordA = config.coordA;
-        Location coordB = config.coordB;
+        Location coordA = config.getSourceA();
+        Location coordB = config.getSourceB();
         Location coordC = config.coordC;
 
         if (!Location.areCompatible(coordA, coordB, coordC) || !coordA.isInWorld(world)) { return new ArrayList<>(); }
+
+        World source = getSourceWorld(world);
+
+        if (source == null) return new ArrayList<>();
 
         Transform t = config.placeMode == PlaceMode.COPYING ? getTransform() : null;
 
@@ -469,10 +490,10 @@ public class MMState {
 
         // MOVING's result is only used visually since it has a special build algorithm
         RegionAnalysis analysis = BlockAnalyzer
-            .analyzeRegion(world, coordA, coordB, config.placeMode == PlaceMode.COPYING, clipMin, clipMax, keepSource);
+            .analyzeRegion(source, coordA, coordB, config.placeMode == PlaceMode.COPYING, clipMin, clipMax, keepSource);
 
         if (config.placeMode == PlaceMode.COPYING) {
-            applySmartCopySubstitutions(world, analysis.blocks, coordA);
+            applySmartCopySubstitutions(source, analysis.blocks, coordA);
         }
 
         if (config.placeMode == PlaceMode.COPYING) {

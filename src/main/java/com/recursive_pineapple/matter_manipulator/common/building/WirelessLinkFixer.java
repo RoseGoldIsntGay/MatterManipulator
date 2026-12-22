@@ -68,6 +68,9 @@ public class WirelessLinkFixer {
             return;
         }
 
+        // schematics don't store links
+        if (state.config.usesSchematic()) return;
+
         Location coordA = state.config.coordA;
         Location coordB = state.config.coordB;
         Location coordC = state.config.coordC;

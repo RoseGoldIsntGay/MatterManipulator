@@ -21,6 +21,7 @@ import com.recursive_pineapple.matter_manipulator.common.building.fsm.FSMRegionA
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Location;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMConfig;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicWorld;
 import com.recursive_pineapple.matter_manipulator.common.utils.BigFluidStack;
 import com.recursive_pineapple.matter_manipulator.common.utils.BigItemStack;
 import com.recursive_pineapple.matter_manipulator.common.utils.FluidId;
@@ -84,6 +85,14 @@ public class BlockAnalyzer {
 
         for (Vector3i voxel : voxels) {
             if (keep != null && !keep.test(voxel)) continue;
+
+            if (world instanceof SchematicWorld schematic) {
+                PendingBlock pending = schematic.analyze(voxel.x, voxel.y, voxel.z);
+
+                if (pending != null) analysis.blocks.add(pending);
+
+                continue;
+            }
 
             BlockSpec spec = BlockSpec.fromBlock(null, world, voxel.x, voxel.y, voxel.z);
 
