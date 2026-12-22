@@ -33,6 +33,8 @@ public class SchematicData {
     public static final String MULTIPART = "ForgeMultipart:block";
     public static final String SHAPE = "ArchitectureCraft:shape";
     public static final String SHAPE_GLOW = "ArchitectureCraft:shapeSE";
+    /** Not a real block: something the player has to place by hand, so it has to be left alone. */
+    public static final String MANUAL = "matter-manipulator:manual";
     public static final String SHAPE_TILE = "gcewing.shape";
 
     private static final int MAX_PARTS_PER_BLOCK = 64;

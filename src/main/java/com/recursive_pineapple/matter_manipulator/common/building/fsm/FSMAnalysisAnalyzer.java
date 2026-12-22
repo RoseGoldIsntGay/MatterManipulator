@@ -12,6 +12,7 @@ import com.recursive_pineapple.matter_manipulator.common.building.PendingBlock;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Location;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Transform;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.FSM;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.ISchedulable;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.WorkScheduler;
@@ -41,6 +42,9 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
         INIT_SPAN_POST,
         WAIT_SPAN_POST,
         COMPLETE_SPAN,
+        INIT_UPDATE,
+        KEEP_CHANGES,
+        REMOVE_LEFTOVERS,
         FINISH;
 
         public static class NAMES {
@@ -63,6 +67,9 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
             public static final String INIT_SPAN_POST = "INIT_SPAN_POST";
             public static final String WAIT_SPAN_POST = "WAIT_SPAN_POST";
             public static final String COMPLETE_SPAN = "COMPLETE_SPAN";
+            public static final String INIT_UPDATE = "INIT_UPDATE";
+            public static final String KEEP_CHANGES = "KEEP_CHANGES";
+            public static final String REMOVE_LEFTOVERS = "REMOVE_LEFTOVERS";
             public static final String FINISH = "FINISH";
         }
     }
@@ -83,6 +90,9 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
     protected List<PendingBlock> baseBlocks;
     protected List<PendingBlock> blocksSpan;
     protected Vector3i spanOffset;
+    protected SchematicUpdate update;
+    protected List<PendingBlock> updatedBlocks;
+    protected Iterator<PendingBlock> leftovers;
     protected Throwable childError;
 
     private final BiPredicate<ISchedulable, Throwable> childErrorHandler = this::handleChildError;
@@ -266,7 +276,7 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
         return true;
     }
 
-    @FSM.Transition(from = State.NAMES.COMPLETE_BASE, to = State.NAMES.FINISH)
+    @FSM.Transition(from = State.NAMES.COMPLETE_BASE, to = State.NAMES.INIT_UPDATE)
     protected boolean baseCopyFinalized() {
         return true;
     }
@@ -364,9 +374,75 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
         return true;
     }
 
-    @FSM.Transition(from = State.NAMES.COMPLETE_SPAN, to = State.NAMES.FINISH)
+    @FSM.Transition(from = State.NAMES.COMPLETE_SPAN, to = State.NAMES.INIT_UPDATE)
     protected boolean spanCopyFinalized() {
         return true;
+    }
+
+    @FSM.Event(State.NAMES.INIT_UPDATE)
+    protected boolean initUpdate() {
+        update = SchematicUpdate.create(state, world);
+
+        if (update != null) {
+            blockIterator = blocks.iterator();
+            updatedBlocks = new ArrayList<>();
+            leftovers = update.getLeftovers();
+        }
+
+        return true;
+    }
+
+    @FSM.Transition(from = State.NAMES.INIT_UPDATE, to = State.NAMES.FINISH)
+    protected boolean isNotUpdate() {
+        return update == null;
+    }
+
+    @FSM.Transition(from = State.NAMES.INIT_UPDATE, to = State.NAMES.KEEP_CHANGES)
+    protected boolean isUpdate() {
+        return update != null;
+    }
+
+    @FSM.Event(State.NAMES.KEEP_CHANGES)
+    protected boolean keepChanges() {
+        if (!blockIterator.hasNext()) return true;
+
+        PendingBlock block = blockIterator.next();
+
+        if (!update.keepsExisting(block)) updatedBlocks.add(block);
+
+        return true;
+    }
+
+    @FSM.Transition(from = State.NAMES.KEEP_CHANGES, to = State.NAMES.REMOVE_LEFTOVERS)
+    protected boolean changesKept() {
+        return !blockIterator.hasNext();
+    }
+
+    @FSM.Event(State.NAMES.REMOVE_LEFTOVERS)
+    protected boolean removeLeftovers() {
+        if (leftovers.hasNext()) {
+            PendingBlock block = leftovers.next();
+
+            if (block != null) updatedBlocks.add(block);
+        }
+
+        if (!leftovers.hasNext() && updatedBlocks != null) {
+            blocks.clear();
+            blocks.addAll(updatedBlocks);
+            updatedBlocks = null;
+        }
+
+        return true;
+    }
+
+    @FSM.Transition(from = State.NAMES.REMOVE_LEFTOVERS, to = State.NAMES.FINISH)
+    protected boolean leftoversRemoved() {
+        return updatedBlocks == null;
+    }
+
+    /** Null when this isn't an update of a schematic, or it wasn't analyzed yet. */
+    public SchematicUpdate getUpdate() {
+        return update;
     }
 
     @Override

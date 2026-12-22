@@ -13,6 +13,7 @@ import com.recursive_pineapple.matter_manipulator.common.building.PendingBlock;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.ItemMatterManipulator;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Location;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.FSM;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.FSMSort;
 import com.recursive_pineapple.matter_manipulator.common.utils.scheduler.ISchedulable;
@@ -61,6 +62,8 @@ public class FSMAnalyzer extends FSM<FSMAnalyzer.State, FSMAnalyzer> {
     protected ISchedulable sort;
     protected Iterator<PendingBlock> blockIterator;
     protected int totalBlocks;
+    /** Whether some blocks were left out because they're too far away. */
+    protected boolean outOfRange;
     protected Location playerLocation;
 
     private final BiPredicate<ISchedulable, Throwable> childErrorHandler = this::handleChildError;
@@ -72,6 +75,11 @@ public class FSMAnalyzer extends FSM<FSMAnalyzer.State, FSMAnalyzer> {
         this.player = player;
         this.world = world;
         this.tier = tier;
+    }
+
+    /** Null when this isn't an update of a schematic, or it wasn't analyzed yet. */
+    public SchematicUpdate getUpdate() {
+        return analyzer instanceof FSMAnalysisAnalyzer analysis ? analysis.getUpdate() : null;
     }
 
     protected boolean handleChildError(ISchedulable schedulable, Throwable e) {
@@ -158,6 +166,8 @@ public class FSMAnalyzer extends FSM<FSMAnalyzer.State, FSMAnalyzer> {
     @FSM.Event(State.NAMES.FILTER_BLOCKS)
     protected boolean filterBlocks() {
         if (totalBlocks == blocks.size()) return true;
+
+        outOfRange = true;
 
         int maxRange = tier.maxRange;
 

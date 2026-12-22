@@ -242,15 +242,19 @@ public enum Messages {
     }))),
     /** Loads a schematic into the held manipulator. */
     SchematicUpload(server(schematicPacket(SchematicTransfers::onUpload))),
-    RequestSchematic(server(simple((player, stack, manipulator, state) -> {
-        SchematicTransfers.onRequest(player, state);
-    }))),
+    RequestSchematic(server(schematicPacket(SchematicTransfers::onRequest))),
     SchematicDownload(client(schematicPacket((player, chunk) -> {
         if (SchematicTransfers.onDownload(player, chunk)) MMRenderer.markNeedsReanalysis();
     }))),
     ClearSchematic(server(simple((player, stack, manipulator, state) -> {
         state.config.schematic = null;// there's nothing left to paste
         if (state.config.action == PendingAction.MARK_PASTE) state.config.action = null;
+    }))),
+    ToggleKeepBlocksInEmptySpace(server(simple((player, stack, manipulator, state) -> {
+        state.config.keepBlocksInEmptySpace = !state.config.keepBlocksInEmptySpace;
+    }))),
+    ToggleKeepManualChanges(server(simple((player, stack, manipulator, state) -> {
+        state.config.keepManualChanges = !state.config.keepManualChanges;
     }))),
     MarkCut(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MARK_CUT_A;

@@ -135,6 +135,21 @@ public class MultipartAnalysisResult implements ITileAnalysisIntegration {
         return result;
     }
 
+    /** Checks if another analysis has the same parts, in any order. */
+    public boolean hasSameParts(Object other) {
+        if (!(other instanceof MultipartAnalysisResult result) || parts == null || result.parts == null) return false;
+
+        List<NBTTagCompound> remaining = new ArrayList<>();
+        for (PartData part : result.parts)
+            remaining.add(part.nbt);
+
+        for (PartData part : parts) {
+            if (!remaining.remove(part.nbt)) return false;
+        }
+
+        return remaining.isEmpty();
+    }
+
     private static PartData capturePart(TMultiPart part) {
         PartData data = new PartData();
 

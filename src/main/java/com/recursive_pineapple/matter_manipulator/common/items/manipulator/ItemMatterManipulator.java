@@ -119,6 +119,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
 import com.recursive_pineapple.matter_manipulator.common.networking.Messages;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicStore;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods.Names;
@@ -590,6 +591,8 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             if (state.config.placeMode == PlaceMode.COPYING) {
                 if (state.config.schematic != null) {
                     addInfoLine(desc, "mm.tooltip.copying.schematic", state.config.schematic);
+                    addInfoLine(desc, "mm.tooltip.copying.empty_space", getEmptySpaceModeName(state));
+                    addInfoLine(desc, "mm.tooltip.copying.manual_changes", getManualChangesModeName(state));
                 } else {
                     addInfoLine(desc, "mm.tooltip.copying.copy_a", state.config.coordA);
                     addInfoLine(desc, "mm.tooltip.copying.copy_b", state.config.coordB);
@@ -665,6 +668,14 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 + EnumChatFormatting.GRAY);
 
         // spotless:on
+    }
+
+    private static String getEmptySpaceModeName(MMState state) {
+        return StatCollector.translateToLocal(state.config.keepBlocksInEmptySpace ? "mm.gui.empty_space.keep" : "mm.gui.empty_space.clear");
+    }
+
+    private static String getManualChangesModeName(MMState state) {
+        return StatCollector.translateToLocal(state.config.keepManualChanges ? "mm.gui.manual_changes.keep" : "mm.gui.manual_changes.overwrite");
     }
 
     private static String getInterfaceCopyModeName(InterfaceCopyMode mode) {
@@ -1284,6 +1295,14 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
         }
     }
 
+    /** Remembers where a schematic is being pasted, so that a later version can tell which blocks are from it. */
+    private static void startSchematicPaste(EntityPlayer player, ItemStack stack, MMState state) {
+        if (!state.config.usesSchematic() || state.config.coordC == null || !state.config.coordC.isInWorld(player.worldObj)) return;
+
+        state.config.startPlacement();
+        setState(stack, state);
+    }
+
     private void tickScheduledBuild(ItemStack stack, EntityPlayer player, int ticksUsed, MMState state, int placeTicks) {
         if (ticksUsed < 10) return;
         if (ticksUsed == 10) {
@@ -1291,6 +1310,8 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 sendErrorToPlayer(player, "mm.schematic.error.missing", state.config.schematic.name);
                 return;
             }
+
+            startSchematicPaste(player, stack, state);
 
             if (state.config.placeMode == PlaceMode.CABLES && Mods.GregTech.isModLoaded()) {
                 Byte sprayColour = MMUtils.getOffhandSprayColour(player);
@@ -1306,6 +1327,17 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             build.onStateChange(b -> {
                 if (b.getPreviousState() == FSMBuild.State.WAIT_FOR_ANALYZER) {
                     sendInfoToPlayer(b.player, "mm.info.analyzed", new ChatComponentNumber(b.getRemainingAmount()));
+
+                    SchematicUpdate update = b.getUpdate();
+
+                    if (update != null && update.kept > 0) {
+                        sendInfoToPlayer(
+                            b.player,
+                            "mm.info.kept_changes",
+                            new ChatComponentNumber(update.kept),
+                            new ChatComponentNumber(update.conflicts)
+                        );
+                    }
                 }
 
                 if (b.getCurrentState() == FSMBuild.State.FINISH) {
@@ -1417,6 +1449,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 case COPYING:
                 case EXCHANGING:
                 case CABLES: {
+                    startSchematicPaste(player, stack, state);
                     PENDING_BUILDS.put(player, getPendingBuild(player, stack, state));
                     break;
                 }
@@ -1870,6 +1903,26 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             .branch()
                 .label(StatCollector.translateToLocal("mm.gui.advanced_options"))
                 .option()
+                    .hidden(!initialState.config.usesSchematic())
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.empty_space",
+                        getEmptySpaceModeName(initialState)))
+                    .onClicked(() -> {
+                        Messages.ToggleKeepBlocksInEmptySpace.sendToServer();
+                    })
+                .done()
+                .option()
+                    .hidden(!initialState.config.usesSchematic())
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.manual_changes",
+                        getManualChangesModeName(initialState)))
+                    .onClicked(() -> {
+                        Messages.ToggleKeepManualChanges.sendToServer();
+                    })
+                .done()
+                .option()
+                    // schematics have nothing these apply to
+                    .hidden(initialState.config.usesSchematic())
                     .label(() -> StatCollector.translateToLocalFormatted(
                         "mm.gui.wireless_link_hub",
                         StatCollector.translateToLocal(initialState.config.linkExternalHubs ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
@@ -1878,7 +1931,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     })
                 .done()
                 .option()
-                    .hidden(!initialState.hasCap(ALLOW_SMART_COPY))
+                    .hidden(initialState.config.usesSchematic() || !initialState.hasCap(ALLOW_SMART_COPY))
                     .label(() -> StatCollector.translateToLocalFormatted(
                         "mm.gui.smart_copy.cribs_to_proxies",
                         StatCollector.translateToLocal(initialState.config.replaceCribsWithProxies ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
@@ -1887,6 +1940,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     })
                 .done()
                 .option()
+                    .hidden(initialState.config.usesSchematic())
                     .label(() -> StatCollector.translateToLocalFormatted(
                         "mm.gui.smart_copy.interface_mode",
                         getInterfaceCopyModeName(initialState.config.interfaceCopyMode)))
@@ -1895,6 +1949,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     })
                 .done()
                 .option()
+                    .hidden(initialState.config.usesSchematic())
                     .label(() -> StatCollector.translateToLocalFormatted(
                         "mm.gui.smart_copy.p2p_interface_mode",
                         getP2PInterfaceCopyModeName(initialState.config.p2pInterfaceCopyMode)))
@@ -1903,6 +1958,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     })
                 .done()
                 .option()
+                    .hidden(initialState.config.usesSchematic())
                     .label(() -> StatCollector.translateToLocalFormatted(
                         "mm.gui.smart_copy.copy_ae_patterns",
                         StatCollector.translateToLocal(initialState.config.shouldCopyAEPatterns ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))

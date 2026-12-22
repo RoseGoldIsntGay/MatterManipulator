@@ -5,6 +5,7 @@ import static com.recursive_pineapple.matter_manipulator.common.utils.MMUtils.se
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -31,7 +32,8 @@ public class SchematicTransfers {
 
     // Only used on the server thread. A rejected upload is removed, so that the rest of its chunks are ignored.
     private static final Map<EntityPlayer, Assembler> UPLOADS = new WeakHashMap<>();
-    private static final Map<EntityPlayer, Long> LAST_SENT = new WeakHashMap<>();
+    /** When each schematic was last sent to a player. */
+    private static final Map<EntityPlayer, Map<String, Long>> LAST_SENT = new WeakHashMap<>();
 
     // client only
     private static Assembler download;
@@ -132,10 +134,23 @@ public class SchematicTransfers {
 
         String name = chunk.name.length() > SchematicChunk.MAX_NAME_LENGTH ? chunk.name.substring(0, SchematicChunk.MAX_NAME_LENGTH) : chunk.name;
 
+        SchematicRef previous = state.config.placeMode == PlaceMode.COPYING ? state.config.schematic : null;
+
         state.config.schematic = new SchematicRef(name, schematic);
         state.config.placeMode = PlaceMode.COPYING;
         state.config.coordA = null;
         state.config.coordB = null;
+
+        // a new version of what was just pasted most likely goes in the same place
+        if (previous != null && previous.name.equals(name) && state.config.getPlacement() != null) {
+            state.config.action = null;
+
+            ItemMatterManipulator.setState(player.inventory.getCurrentItem(), state);
+
+            sendInfoToPlayer(player, "mm.info.schematic_updated", state.config.schematic.toString(), state.config.coordC.toString());
+            return;
+        }
+
         state.config.coordC = null;
         state.config.coordAOffset = null;
         state.config.coordBOffset = null;
@@ -149,23 +164,67 @@ public class SchematicTransfers {
         sendInfoToPlayer(player, "mm.info.schematic_loaded", state.config.schematic.toString());
     }
 
-    /** Sends the held manipulator's schematic to a client that doesn't have it. */
-    public static void onRequest(EntityPlayer player, MMState state) {
-        SchematicRef ref = state.config.schematic;
+    /** Called when everything in a schematic was pasted. */
+    public static void onPasteFinished(ItemStack stack, MMState pasted) {
+        // the player may have changed its settings since
+        MMState state = ItemMatterManipulator.getState(stack);
 
-        if (ref == null || !SchematicData.isValidId(ref.id)) return;
+        for (SchematicPlacement placement : state.config.placements) {
+            if (placement.isAt(pasted.config.coordC, pasted.config.transform, pasted.config.arraySpan)) {
+                placement.finish(pasted.config.schematic);
+                ItemMatterManipulator.setState(stack, state);
+                return;
+            }
+        }
+    }
+
+    /** Gets a schematic that the held manipulator uses, so that players can't download the ones of others. */
+    @Nullable
+    private static SchematicRef findRef(EntityPlayer player, String id) {
+        try {
+            MMState state = getCopyingState(player);
+
+            if (state.config.schematic != null && id.equals(state.config.schematic.id)) return state.config.schematic;
+
+            for (SchematicPlacement placement : state.config.placements) {
+                if (placement.latest != null && id.equals(placement.latest.id)) return placement.latest;
+
+                for (SchematicRef version : placement.versions) {
+                    if (id.equals(version.id)) return version;
+                }
+            }
+        } catch (SchematicException e) {
+            // they switched to another item
+        }
+
+        return null;
+    }
+
+    /** Sends one of the held manipulator's schematics to a client that doesn't have it. */
+    public static void onRequest(EntityPlayer player, SchematicChunk request) {
+        if (!SchematicData.isValidId(request.id)) return;
+
+        SchematicRef ref = findRef(player, request.id);
+
+        if (ref == null) return;
 
         long now = System.currentTimeMillis();
-        Long last = LAST_SENT.get(player);
+        Map<String, Long> lastSent = LAST_SENT.computeIfAbsent(player, p -> new HashMap<>());
 
-        if (last != null && now - last < SEND_COOLDOWN_MS) return;
+        if (now - lastSent.getOrDefault(ref.id, 0L) < SEND_COOLDOWN_MS) return;
 
-        LAST_SENT.put(player, now);
+        lastSent.put(ref.id, now);
 
         Schematic schematic = SchematicStore.get(player.worldObj, ref.id);
 
         if (schematic == null) {
-            sendErrorToPlayer(player, "mm.schematic.error.missing", ref.name);
+            // the paste still works without the earlier versions
+            SchematicRef loaded = ItemMatterManipulator.getState(player.inventory.getCurrentItem()).config.schematic;
+
+            if (loaded != null && loaded.id.equals(ref.id)) {
+                sendErrorToPlayer(player, "mm.schematic.error.missing", ref.name);
+            }
+
             Messages.SchematicDownload.sendToPlayer((EntityPlayerMP) player, new SchematicChunk(ref.id, "", 0, 0, new byte[0]));
             return;
         }

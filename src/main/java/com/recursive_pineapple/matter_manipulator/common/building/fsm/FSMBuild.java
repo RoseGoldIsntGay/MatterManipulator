@@ -64,6 +64,8 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.networking.Messages;
 import com.recursive_pineapple.matter_manipulator.common.networking.SoundResource;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicTransfers;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.utils.BigFluidStack;
 import com.recursive_pineapple.matter_manipulator.common.utils.BigItemStack;
 import com.recursive_pineapple.matter_manipulator.common.utils.ItemId;
@@ -145,6 +147,8 @@ public class FSMBuild extends FSM<FSMBuild.State, FSMBuild> {
     protected ItemStack perBlock;
     protected BigItemStack extracted;
 
+    /** Whether some blocks weren't placed because their chunk isn't loaded. */
+    private boolean skippedUnloaded;
     private boolean finished;
     private final Set<Long> visited = new HashSet<>();
     private final LongList errors = new LongArrayList();
@@ -194,6 +198,11 @@ public class FSMBuild extends FSM<FSMBuild.State, FSMBuild> {
 
     public int getAnalyzedAmount() {
         return analyzer == null ? 0 : analyzer.blocks.size();
+    }
+
+    /** Null when this isn't an update of a schematic, or it wasn't analyzed yet. */
+    public SchematicUpdate getUpdate() {
+        return analyzer == null ? null : analyzer.getUpdate();
     }
 
     public long getLastPostMessageTick() {
@@ -337,6 +346,7 @@ public class FSMBuild extends FSM<FSMBuild.State, FSMBuild> {
         if (chunkX != lastChunkX || chunkZ != lastChunkZ) {
             if (!world.getChunkProvider().chunkExists(chunkX, chunkZ)) {
                 shuffledWithoutProgress = 0;
+                skippedUnloaded = true;
                 return true;
             } else {
                 lastChunkX = chunkX;
@@ -721,6 +731,7 @@ public class FSMBuild extends FSM<FSMBuild.State, FSMBuild> {
     @FSM.Event(State.NAMES.COMPLETE)
     protected boolean completeBuild() {
         finishBuild();
+        if (state.config.usesSchematic() && !skippedUnloaded && !analyzer.outOfRange) SchematicTransfers.onPasteFinished(stack, state);
         sendInfoToPlayer(player, "mm.info.finished_placing");
         return true;
     }

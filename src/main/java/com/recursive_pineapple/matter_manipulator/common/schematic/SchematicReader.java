@@ -201,7 +201,11 @@ public class SchematicReader {
             if (!kept) data.droppedTiles++;
         }
 
-        data.machines = getArray(root, "machines").size();
+        for (JsonElement e : getArray(root, "machines")) {
+            // these must not count as air, or pasting again would remove the machine that was placed there
+            data.setBlock(getIndex(data, e.getAsJsonArray()), SchematicData.MANUAL, 0);
+            data.machines++;
+        }
 
         return data;
     }

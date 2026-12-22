@@ -8,6 +8,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -36,7 +37,7 @@ public class SchematicStore {
     /** Limit for clients, which otherwise go by what the server accepts. */
     public static final long CLIENT_MAX_VOLUME = 1L << 26;
 
-    private static final int CACHE_SIZE = 8;
+    private static final int CACHE_SIZE = 16;
     private static final long REQUEST_INTERVAL_MS = 10_000;
 
     /** Shared by the client and the server in singleplayer. Schematics are identified by hash and immutable. */
@@ -51,8 +52,7 @@ public class SchematicStore {
     // client only
     /** By world, because another server may have them. */
     private static final Map<World, Set<String>> MISSING = new WeakHashMap<>();
-    private static String requestedId;
-    private static long lastRequest;
+    private static final Map<String, Long> LAST_REQUESTS = new HashMap<>();
 
     /** @return null if the schematic isn't available (yet) */
     @Nullable
@@ -92,13 +92,12 @@ public class SchematicStore {
         long now = System.currentTimeMillis();
 
         if (MISSING.getOrDefault(world, Collections.emptySet()).contains(id)) return;
-        if (id.equals(requestedId) && now - lastRequest < REQUEST_INTERVAL_MS) return;
+        if (now - LAST_REQUESTS.getOrDefault(id, 0L) < REQUEST_INTERVAL_MS) return;
 
-        requestedId = id;
-        lastRequest = now;
+        LAST_REQUESTS.put(id, now);
 
-        // the server sends the one that the held manipulator has
-        Messages.RequestSchematic.sendToServer();
+        // the server only sends the ones that the held manipulator uses
+        Messages.RequestSchematic.sendToServer(new SchematicChunk(id, "", 0, 0, new byte[0]));
     }
 
     /** Called when the server doesn't have a schematic. */

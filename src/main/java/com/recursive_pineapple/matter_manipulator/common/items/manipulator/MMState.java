@@ -8,6 +8,7 @@ import static com.recursive_pineapple.matter_manipulator.common.utils.Mods.GregT
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -91,6 +92,7 @@ import com.recursive_pineapple.matter_manipulator.common.persist.UIDJsonAdapter;
 import com.recursive_pineapple.matter_manipulator.common.persist.WeightedListJsonAdapter;
 import com.recursive_pineapple.matter_manipulator.common.schematic.Schematic;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicStore;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicWorld;
 import com.recursive_pineapple.matter_manipulator.common.uplink.IUplinkMulti;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
@@ -158,6 +160,7 @@ public class MMState {
 
         if (state == null) state = new MMState();
         if (state.config == null) state.config = new MMConfig();
+        if (state.config.placements == null) state.config.placements = new ArrayList<>();
         // Gson loads an enum name it does not know as null
         if (state.config.interfaceCopyMode == null) state.config.interfaceCopyMode = InterfaceCopyMode.COPY;
         if (state.config.p2pInterfaceCopyMode == null) {
@@ -388,7 +391,12 @@ public class MMState {
 
         Schematic schematic = SchematicStore.get(world, config.schematic.id);
 
-        return schematic == null ? null : new SchematicWorld(world, schematic);
+        if (schematic == null) return null;
+
+        // updates can tell which blocks to keep by themselves
+        boolean skipAir = config.keepBlocksInEmptySpace && config.getPastedVersions().isEmpty();
+
+        return new SchematicWorld(world, schematic, skipAir);
     }
 
     /**
@@ -551,6 +559,20 @@ public class MMState {
                 block.x += coordC.x;
                 block.y += coordC.y;
                 block.z += coordC.z;
+            }
+        }
+
+        SchematicUpdate update = SchematicUpdate.create(this, world);
+
+        if (update != null) {
+            analysis.blocks.removeIf(update::keepsExisting);
+
+            Iterator<PendingBlock> leftovers = update.getLeftovers();
+
+            while (leftovers.hasNext()) {
+                PendingBlock block = leftovers.next();
+
+                if (block != null && (filter == null || filter.keep(block.x, block.y, block.z))) analysis.blocks.add(block);
             }
         }
 
@@ -1376,7 +1398,8 @@ public class MMState {
     }
 
     /** Undoes {@link Transform#apply(Vector3i)}: its matrix is orthogonal, so the inverse of M^T is M. */
-    private static Vector3i toSource(int x, int y, int z, Transform t) {
+    /** Undoes a transform. */
+    public static Vector3i toSource(int x, int y, int z, Transform t) {
         if (t == null) return new Vector3i(x, y, z);
 
         Vector3f v = new Vector3f(x, y, z).mulDirection(t.getRotation());

@@ -31,6 +31,22 @@ public class Transform {
     public static final int FLIP_X = 0b1, FLIP_Y = 0b10, FLIP_Z = 0b100, FORWARD_MASK = 0b111000, FORWARD_SHIFT = 3,
         UP_MASK = 0b111000000, UP_SHIFT = 6;
 
+    /** Copies the settings, without the cached rotation. */
+    public Transform copy() {
+        Transform copy = new Transform();
+        copy.flipX = flipX;
+        copy.flipY = flipY;
+        copy.flipZ = flipZ;
+        copy.forward = forward;
+        copy.up = up;
+        return copy;
+    }
+
+    /** Compares the settings, ignoring whether the rotation is cached. */
+    public boolean isSameAs(Transform other) {
+        return copy().equals(other.copy());
+    }
+
     public static void sendRotate(ForgeDirection dir, boolean positive) {
         Messages.RotateTransform.sendToServer((dir.ordinal() & 0xFF) | (positive ? 1 : 0) << 8);
     }

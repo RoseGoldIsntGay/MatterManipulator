@@ -101,7 +101,8 @@ public class Schematic {
         for (int i = 0; i < data.getVolume(); i++) {
             Block block = getBlock(i);
 
-            if (block == Blocks.air) continue;
+            // the manual ones are shown separately
+            if (block == Blocks.air || SchematicData.MANUAL.equals(data.getBlockName(i))) continue;
 
             if (block == null) {
                 summary.skippedBlocks++;

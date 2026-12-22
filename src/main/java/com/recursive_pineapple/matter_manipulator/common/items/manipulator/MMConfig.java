@@ -1,5 +1,7 @@
 package com.recursive_pineapple.matter_manipulator.common.items.manipulator;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import javax.annotation.Nullable;
@@ -16,6 +18,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PendingAction;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicPlacement;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicRef;
 
 import org.joml.Matrix4f;
@@ -23,6 +26,8 @@ import org.joml.Vector3f;
 import org.joml.Vector3i;
 
 public class MMConfig {
+
+    private static final int MAX_PLACEMENTS = 8;
 
     public PendingAction action;
     public BlockSelectMode blockSelectMode = BlockSelectMode.ALL;
@@ -34,6 +39,12 @@ public class MMConfig {
     /** Copying mode only: when set, this is copied instead of the region between coord A and coord B. */
     @Nullable
     public SchematicRef schematic;
+    /** When true, blocks in the world are left alone where the schematic is empty, instead of being removed. */
+    public boolean keepBlocksInEmptySpace = false;
+    /** When true, pasting over an earlier version of a schematic leaves blocks that were changed by hand alone. */
+    public boolean keepManualChanges = true;
+    /** Where schematics were pasted, least recent first. */
+    public List<SchematicPlacement> placements = new ArrayList<>();
     // these are used to determine which blocks are being moved
     // if any are non-null, then the corresponding block is being moved
     public Vector3i coordAOffset, coordBOffset, coordCOffset;
@@ -76,6 +87,40 @@ public class MMConfig {
 
     public boolean usesSchematic() {
         return schematic != null && placeMode == PlaceMode.COPYING;
+    }
+
+    /** Gets the record of what was pasted at the current paste location, with the same rotation and stacking. */
+    @Nullable
+    public SchematicPlacement getPlacement() {
+        if (coordC == null) return null;
+
+        for (SchematicPlacement placement : placements) {
+            if (placement.isAt(coordC, transform, arraySpan)) return placement;
+        }
+
+        return null;
+    }
+
+    /** Gets the earlier versions of the schematic that manual changes are detected with, empty if this isn't an update. */
+    public List<SchematicRef> getPastedVersions() {
+        SchematicPlacement placement = usesSchematic() && keepManualChanges ? getPlacement() : null;
+
+        return placement == null ? Collections.emptyList() : placement.getVersionsBefore(schematic);
+    }
+
+    /** Called when the schematic starts being pasted. */
+    public void startPlacement() {
+        SchematicPlacement placement = getPlacement();
+
+        if (placement == null) placement = new SchematicPlacement(coordC, transform, arraySpan);
+
+        placement.start(schematic);
+
+        placements.remove(placement);
+        placements.add(placement);
+
+        while (placements.size() > MAX_PLACEMENTS)
+            placements.remove(0);
     }
 
     /**
@@ -303,6 +348,9 @@ public class MMConfig {
         result = prime * result + ((coordB == null) ? 0 : coordB.hashCode());
         result = prime * result + ((coordC == null) ? 0 : coordC.hashCode());
         result = prime * result + ((schematic == null) ? 0 : schematic.hashCode());
+        result = prime * result + Boolean.hashCode(keepBlocksInEmptySpace);
+        result = prime * result + Boolean.hashCode(keepManualChanges);
+        result = prime * result + placements.hashCode();
         result = prime * result + ((coordAOffset == null) ? 0 : coordAOffset.hashCode());
         result = prime * result + ((coordBOffset == null) ? 0 : coordBOffset.hashCode());
         result = prime * result + ((coordCOffset == null) ? 0 : coordCOffset.hashCode());
@@ -351,6 +399,9 @@ public class MMConfig {
         if (schematic == null) {
             if (other.schematic != null) return false;
         } else if (!schematic.equals(other.schematic)) return false;
+        if (keepBlocksInEmptySpace != other.keepBlocksInEmptySpace) return false;
+        if (keepManualChanges != other.keepManualChanges) return false;
+        if (!placements.equals(other.placements)) return false;
         if (coordAOffset == null) {
             if (other.coordAOffset != null) return false;
         } else if (!coordAOffset.equals(other.coordAOffset)) return false;

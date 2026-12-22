@@ -31,16 +31,19 @@ public class SchematicWorld extends ProxiedWorld {
 
     private final Schematic schematic;
     private final SchematicData data;
+    private final boolean skipAir;
 
     private final Int2ObjectMap<TileEntity> tiles = new Int2ObjectOpenHashMap<>();
     private final Set<Block> failedBlocks = new HashSet<>();
 
-    public SchematicWorld(World world, Schematic schematic) {
+    /** @param skipAir When true, air in the schematic is skipped instead of being pasted */
+    public SchematicWorld(World world, Schematic schematic, boolean skipAir) {
         super(world, new SchematicWorldProvider(world.provider.dimensionId));
 
         this.isRemote = world.isRemote;
         this.schematic = schematic;
         this.data = schematic.data;
+        this.skipAir = skipAir;
     }
 
     /** The world constructor binds its provider to itself, so the real world's provider can't be used. */
@@ -113,7 +116,7 @@ public class SchematicWorld extends ProxiedWorld {
         Block block = schematic.getBlock(data.index(x, y, z));
 
         if (block == null) return null;
-        if (block == Blocks.air) return BlockSpec.AIR.instantiate(this, x, y, z);
+        if (block == Blocks.air) return skipAir ? null : BlockSpec.AIR.instantiate(this, x, y, z);
 
         try {
             return data.getParts(data.index(x, y, z)) != null ? analyzeMultipart(block, x, y, z) : analyzeBlock(block, x, y, z);

@@ -1453,6 +1453,9 @@ public class MMUtils {
         Location source = schematic ? new Location(player.worldObj, 0, 0, 0) : state.config.coordA;
 
         if ((flags & PLAN_ALL) != 0) {
+            // this is for the whole schematic, whatever is in the world
+            state.config.keepManualChanges = false;
+
             if (!Location.areCompatible(source, state.config.coordC)) {
                 state.config.coordC = source.clone();
             }

@@ -88,6 +88,7 @@ class SchematicTests {
         assertSample(data);
         assertEquals("Test Hut", data.name);
         assertEquals(1, data.machines);
+        assertBlock(data, 3, 1, 1, SchematicData.MANUAL, 0);
         assertEquals(0, data.droppedTiles);
     }
 
