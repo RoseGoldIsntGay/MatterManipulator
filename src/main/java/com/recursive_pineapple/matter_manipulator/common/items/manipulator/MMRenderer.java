@@ -43,8 +43,10 @@ import com.recursive_pineapple.matter_manipulator.common.building.ImmutableBlock
 import com.recursive_pineapple.matter_manipulator.common.building.PendingBlock;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMConfig.VoxelAABB;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.DistanceFilter;
+import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PendingAction;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicRef;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 
 import org.joml.Vector3d;
@@ -150,6 +152,7 @@ public class MMRenderer {
                     break;
                 }
                 case COPYING:
+                case SCHEMATIC:
                 case MOVING: {
                     renderRegions(event, player, state, manipulator);
                     break;
@@ -404,6 +407,12 @@ public class MMRenderer {
 
                     break;
                 }
+                case MARK_CROP_A:
+                case MARK_CROP_B: {
+                    GL11.glColor4f(0.85f, 0.25f, 0.25f, 0.75F);
+                    drawRulers(new Location(player.worldObj, lookingAt), false, event.partialTicks);
+                    break;
+                }
                 default: {
                     return;
                 }
@@ -418,9 +427,11 @@ public class MMRenderer {
         boolean isSourceBValid = sourceB != null && sourceB.isInWorld(player.worldObj);
         boolean isPasteValid = paste != null && paste.isInWorld(player.worldObj);
 
-        boolean isSchematic = state.config.usesSchematic();
+        // the source isn't in the world
+        boolean isSchematicMode = state.config.placeMode == PlaceMode.SCHEMATIC;
+        boolean usesSchematic = state.config.usesSchematic();
 
-        boolean isValid = (isSchematic || isSourceAValid && isSourceBValid) && isPasteValid;
+        boolean isValid = (isSchematicMode ? usesSchematic : isSourceAValid && isSourceBValid) && isPasteValid;
 
         if (!isValid && wasValid) {
             clear(player);
@@ -435,7 +446,7 @@ public class MMRenderer {
         BoxRenderer.INSTANCE.start(event.partialTicks);
 
         try {
-            if (!isSchematic && isSourceAValid && isSourceBValid) {
+            if (!isSchematicMode && isSourceAValid && isSourceBValid) {
                 Objects.requireNonNull(sourceA);
                 Objects.requireNonNull(sourceB);
 
@@ -450,13 +461,15 @@ public class MMRenderer {
             if (isPasteValid) {
                 Objects.requireNonNull(paste);
 
-                pasteDeltas = state.config.getPasteVisualDeltas(player.worldObj, state.config.placeMode == PlaceMode.COPYING);
+                pasteDeltas = state.config.getPasteVisualDeltas(player.worldObj, state.config.isCopying());
 
                 if (pasteDeltas == null) {
                     pasteDeltas = new VoxelAABB(paste.toVec(), paste.toVec());
                 }
 
                 BoxRenderer.INSTANCE.drawAround(pasteDeltas.toBoundingBox(), new Vector3f(0.75f, 0.5f, 0.15f));
+
+                if (usesSchematic) drawCrop(state, lookingAt);
 
                 Location playerLocation = new Location(
                     player.getEntityWorld(),
@@ -514,6 +527,30 @@ public class MMRenderer {
             }
         } finally {
             BoxRenderer.INSTANCE.finish();
+        }
+    }
+
+    /** Draws the whole schematic's box when it's cropped, and the crop that's being marked. */
+    private static void drawCrop(MMState state, Vector3i lookingAt) {
+        SchematicRef schematic = state.config.schematic;
+
+        if (schematic.isCropped()) {
+            SchematicRef whole = schematic.withoutCrop();
+
+            BoxRenderer.INSTANCE.drawAround(
+                state.config.getSchematicBox(whole.getMin(), whole.getMax()).toBoundingBox(),
+                new Vector3f(0.15f, 0.6f, 0.75f)
+            );
+        }
+
+        if (state.config.action == PendingAction.MARK_CROP_A || state.config.action == PendingAction.MARK_CROP_B) {
+            Vector3i end = state.config.toSchematic(lookingAt);
+            Vector3i start = state.config.cropStart == null ? end : state.config.cropStart;
+
+            BoxRenderer.INSTANCE.drawAround(
+                state.config.getSchematicBox(start, end).toBoundingBox(),
+                new Vector3f(0.85f, 0.25f, 0.25f)
+            );
         }
     }
 

@@ -33,6 +33,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 public class SchematicUpdate {
 
     private final World world;
+    private final boolean keepBlocksInEmptySpace;
     private final Layout target;
     private final List<Version> versions = new ArrayList<>();
 
@@ -43,13 +44,16 @@ public class SchematicUpdate {
 
     private SchematicUpdate(MMConfig config, World world) {
         this.world = world;
+        this.keepBlocksInEmptySpace = config.keepBlocksInEmptySpace;
         this.target = new Layout(config, config.schematic);
 
         for (SchematicRef ref : config.getPastedVersions()) {
             Schematic schematic = SchematicStore.get(world, ref.id);
 
             // Without it more blocks count as changed by hand, so nothing is lost
-            if (schematic != null) versions.add(new Version(new Layout(config, ref), new SchematicWorld(world, schematic, false)));
+            SchematicWorld blocks = schematic == null ? null : new SchematicWorld(world, schematic, false);
+
+            versions.add(new Version(new Layout(config, ref), blocks));
         }
 
         // the newest is the most likely to match
@@ -67,30 +71,43 @@ public class SchematicUpdate {
 
         final Location origin;
         final Transform transform;
-        final Vector3i size, minTile, maxTile;
+        /** The part that's pasted, and the size of the whole schematic. */
+        final Vector3i min, size, fullSize;
+        final Vector3i minTile, maxTile;
 
         Layout(MMConfig config, SchematicRef ref) {
             Vector3i span = config.arraySpan == null ? new Vector3i() : config.arraySpan;
 
-            origin = config.coordC;
+            origin = config.getSchematicOrigin();
             // the config's cached rotation gets cleared by the analysis
             transform = config.transform == null ? new Transform() : config.transform.copy();
             transform.cacheRotation();
-            size = new Vector3i(ref.sizeX, ref.sizeY, ref.sizeZ);
+            min = ref.getMin();
+            size = ref.getCroppedSize();
+            fullSize = ref.getSize();
             minTile = new Vector3i(span).min(new Vector3i());
             maxTile = new Vector3i(span).max(new Vector3i());
         }
 
-        /** @return the position within the schematic, or null when it's outside */
+        /** @return the position within the schematic, or null when it's outside the part that's pasted */
         @Nullable
         Vector3i toSchematic(int x, int y, int z) {
-            Vector3i v = MMState.toSource(x - origin.x, y - origin.y, z - origin.z, transform);
+            Vector3i v = MMState.toSource(x - origin.x, y - origin.y, z - origin.z, transform).sub(min);
 
             if (!isWithin(v.x, size.x, minTile.x, maxTile.x)) return null;
             if (!isWithin(v.y, size.y, minTile.y, maxTile.y)) return null;
             if (!isWithin(v.z, size.z, minTile.z, maxTile.z)) return null;
 
-            return v.set(Math.floorMod(v.x, size.x), Math.floorMod(v.y, size.y), Math.floorMod(v.z, size.z));
+            return v.set(Math.floorMod(v.x, size.x), Math.floorMod(v.y, size.y), Math.floorMod(v.z, size.z)).add(min);
+        }
+
+        /** Whether a position is in the part that's pasted, or was cropped away. */
+        boolean isInWholeSchematic(int x, int y, int z) {
+            Vector3i v = MMState.toSource(x - origin.x, y - origin.y, z - origin.z, transform);
+            Vector3i start = new Vector3i(minTile).mul(size);
+            Vector3i end = new Vector3i(maxTile).mul(size).add(fullSize);
+
+            return v.x >= start.x && v.y >= start.y && v.z >= start.z && v.x < end.x && v.y < end.y && v.z < end.z;
         }
 
         private static boolean isWithin(int v, int size, int minTile, int maxTile) {
@@ -101,21 +118,25 @@ public class SchematicUpdate {
 
         /** @param v The position within the whole array */
         Vector3i toWorld(Vector3i v) {
-            return transform.apply(v).add(origin.x, origin.y, origin.z);
+            return transform.apply(new Vector3i(v).add(min)).add(origin.x, origin.y, origin.z);
         }
     }
 
     private class Version {
 
         final Layout layout;
+        /** Null if it isn't available. */
+        @Nullable
         final SchematicWorld blocks;
 
-        Version(Layout layout, SchematicWorld blocks) {
+        Version(Layout layout, @Nullable SchematicWorld blocks) {
             this.layout = layout;
             this.blocks = blocks;
         }
 
         boolean matches(PendingBlock existing) {
+            if (blocks == null) return false;
+
             Vector3i v = layout.toSchematic(existing.x, existing.y, existing.z);
 
             if (v == null) return false;
@@ -136,6 +157,9 @@ public class SchematicUpdate {
     public boolean keepsExisting(PendingBlock pending) {
         int x = pending.x, y = pending.y, z = pending.z;
 
+        // nobody can have changed a part that wasn't pasted before
+        if (wasCroppedAway(x, y, z)) return keepBlocksInEmptySpace && pending.spec.isAir();
+
         PendingBlock existing = getExisting(x, y, z);
 
         if (existing == null || isSame(existing, pending) || isFromEarlierVersion(existing)) return false;
@@ -144,6 +168,18 @@ public class SchematicUpdate {
         if (!pending.spec.isAir()) conflicts++;
 
         return true;
+    }
+
+    private boolean wasCroppedAway(int x, int y, int z) {
+        boolean croppedAway = false;
+
+        for (Version version : versions) {
+            if (version.layout.toSchematic(x, y, z) != null) return false;
+
+            croppedAway |= version.layout.isInWholeSchematic(x, y, z);
+        }
+
+        return croppedAway;
     }
 
     /** @return null when there's nothing worth keeping */
@@ -192,10 +228,13 @@ public class SchematicUpdate {
     public Iterator<PendingBlock> getLeftovers() {
         List<Version> larger = new ArrayList<>();
 
-        for (Version version : versions) {
-            Vector3i size = version.layout.size;
+        // what's outside of the crop isn't being pasted, so it has to stay
+        boolean isCropped = !target.size.equals(target.fullSize);
 
-            if (size.x > target.size.x || size.y > target.size.y || size.z > target.size.z) larger.add(version);
+        for (Version version : versions) {
+            Vector3i end = new Vector3i(version.layout.min).add(version.layout.size);
+
+            if (!isCropped && (end.x > target.size.x || end.y > target.size.y || end.z > target.size.z)) larger.add(version);
         }
 
         return new Leftovers(larger.iterator());

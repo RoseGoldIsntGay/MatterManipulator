@@ -134,16 +134,15 @@ public class SchematicTransfers {
 
         String name = chunk.name.length() > SchematicChunk.MAX_NAME_LENGTH ? chunk.name.substring(0, SchematicChunk.MAX_NAME_LENGTH) : chunk.name;
 
-        SchematicRef previous = state.config.placeMode == PlaceMode.COPYING ? state.config.schematic : null;
+        SchematicRef previous = state.config.schematic, loaded = new SchematicRef(name, schematic);
 
-        state.config.schematic = new SchematicRef(name, schematic);
-        state.config.placeMode = PlaceMode.COPYING;
-        state.config.coordA = null;
-        state.config.coordB = null;
+        state.config.placeMode = PlaceMode.SCHEMATIC;
+        state.config.cropStart = null;
 
         // a new version of what was just pasted most likely goes in the same place
         if (previous != null && previous.name.equals(name) && state.config.getPlacement() != null) {
             state.config.action = null;
+            state.config.replaceSchematic(loaded.withCropOf(previous));
 
             ItemMatterManipulator.setState(player.inventory.getCurrentItem(), state);
 
@@ -151,6 +150,7 @@ public class SchematicTransfers {
             return;
         }
 
+        state.config.schematic = loaded;
         state.config.coordC = null;
         state.config.coordAOffset = null;
         state.config.coordBOffset = null;
@@ -170,7 +170,7 @@ public class SchematicTransfers {
         MMState state = ItemMatterManipulator.getState(stack);
 
         for (SchematicPlacement placement : state.config.placements) {
-            if (placement.isAt(pasted.config.coordC, pasted.config.transform, pasted.config.arraySpan)) {
+            if (placement.isAt(pasted.config.getSchematicOrigin(), pasted.config.transform, pasted.config.arraySpan)) {
                 placement.finish(pasted.config.schematic);
                 ItemMatterManipulator.setState(stack, state);
                 return;

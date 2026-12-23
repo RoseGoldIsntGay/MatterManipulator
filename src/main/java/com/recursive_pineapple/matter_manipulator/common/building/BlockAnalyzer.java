@@ -89,7 +89,13 @@ public class BlockAnalyzer {
             if (world instanceof SchematicWorld schematic) {
                 PendingBlock pending = schematic.analyze(voxel.x, voxel.y, voxel.z);
 
-                if (pending != null) analysis.blocks.add(pending);
+                if (pending != null) {
+                    pending.x -= a.x;
+                    pending.y -= a.y;
+                    pending.z -= a.z;
+
+                    analysis.blocks.add(pending);
+                }
 
                 continue;
             }

@@ -73,7 +73,7 @@ public enum Messages {
     SetPlaceMode(server(enumPacket(PlaceMode.values(), (player, stack, manipulator, state, value) -> {
 
         int requiredBit = switch (value) {
-            case COPYING -> ItemMatterManipulator.ALLOW_COPYING;
+            case COPYING, SCHEMATIC -> ItemMatterManipulator.ALLOW_COPYING;
             case EXCHANGING -> ItemMatterManipulator.ALLOW_EXCHANGING;
             case GEOMETRY -> 0;
             case MOVING -> ItemMatterManipulator.ALLOW_MOVING;
@@ -82,6 +82,8 @@ public enum Messages {
 
         if (state.hasCap(requiredBit)) {
             state.config.placeMode = value;
+
+            if (value != PlaceMode.SCHEMATIC) ItemMatterManipulator.cancelCrop(state);
         }
     }))),
     SetBlockSelectMode(server(enumPacket(BlockSelectMode.values(), (state, value) -> state.config.blockSelectMode = value))),
@@ -100,7 +102,6 @@ public enum Messages {
     SetA(server(locationPacket((player, stack, manipulator, state, location) -> {
         state.config.coordA = new Location(player.worldObj, location);
         state.config.cableCorners = null;
-        clearSchematic(state);
     }))),
     MoveA(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MOVING_COORDS;
@@ -111,7 +112,6 @@ public enum Messages {
     SetB(server(locationPacket((player, stack, manipulator, state, location) -> {
         state.config.coordB = new Location(player.worldObj, location);
         state.config.cableCorners = null;
-        clearSchematic(state);
     }))),
     MoveB(server(simple((player, stack, manipulator, state) -> {
         state.config.action = PendingAction.MOVING_COORDS;
@@ -207,16 +207,21 @@ public enum Messages {
             }
         }
     }))),
-    ClearCoords(server(simple((player, stack, manipulator, state) -> {
-        state.config.action = null;
-        state.config.coordA = null;
-        state.config.coordB = null;
-        state.config.coordC = null;
-        state.config.coordAOffset = null;
-        state.config.coordBOffset = null;
-        state.config.coordCOffset = null;
-        state.config.cableCorners = null;
-        clearSchematic(state);
+    ClearCoords(server(simple((player, stack, manipulator, state) -> clearCoords(state)))),
+    /**
+     * The value is 1 to reset the transform and stacking too. This is decided here since the client may not know about a
+     * new crop yet.
+     */
+    ResetCoords(server(intPacket((player, stack, manipulator, state, value) -> {
+        // the schematic can stay where it is
+        if (ItemMatterManipulator.cancelCrop(state)) return;
+
+        clearCoords(state);
+
+        if (value != 0) {
+            state.config.transform = new Transform();
+            state.config.arraySpan = null;
+        }
     }))),
     AddCableCorner(server(locationPacket((player, stack, manipulator, state, location) -> {
         ItemMatterManipulator.addCableCorner(state, location);
@@ -238,7 +243,6 @@ public enum Messages {
         state.config.action = PendingAction.MARK_COPY_A;
         state.config.coordA = null;
         state.config.coordB = null;
-        state.config.schematic = null;
     }))),
     /** Loads a schematic into the held manipulator. */
     SchematicUpload(server(schematicPacket(SchematicTransfers::onUpload))),
@@ -247,8 +251,47 @@ public enum Messages {
         if (SchematicTransfers.onDownload(player, chunk)) MMRenderer.markNeedsReanalysis();
     }))),
     ClearSchematic(server(simple((player, stack, manipulator, state) -> {
+        ItemMatterManipulator.cancelCrop(state);
         state.config.schematic = null;// there's nothing left to paste
         if (state.config.action == PendingAction.MARK_PASTE) state.config.action = null;
+    }))),
+    MarkCrop(server(simple((player, stack, manipulator, state) -> {
+        if (!state.config.usesSchematic()) return;
+
+        if (state.config.coordC == null || !state.config.coordC.isInWorld(player.worldObj)) {
+            MMUtils.sendErrorToPlayer(player, "mm.info.error.cannot_mark_crop");
+            return;
+        }
+
+        // show everything there is to choose from
+        state.config.replaceSchematic(state.config.schematic.withoutCrop());
+        state.config.cropStart = null;
+        state.config.action = PendingAction.MARK_CROP_A;
+    }))),
+    ResetCrop(server(simple((player, stack, manipulator, state) -> {
+        if (!state.config.usesSchematic()) return;
+
+        ItemMatterManipulator.cancelCrop(state);
+        state.config.replaceSchematic(state.config.schematic.withoutCrop());
+    }))),
+    /** See {@link com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMConfig#getCropCorner(boolean)} */
+    SetCropA(server(locationPacket((player, stack, manipulator, state, corner) -> {
+        if (state.config.usesSchematic()) state.config.setCropCorner(false, corner);
+    }))),
+    SetCropB(server(locationPacket((player, stack, manipulator, state, corner) -> {
+        if (state.config.usesSchematic()) state.config.setCropCorner(true, corner);
+    }))),
+    /** 1 = up, 0 = down */
+    MoveCropLayer(server(intPacket((player, stack, manipulator, state, value) -> {
+        ItemMatterManipulator.moveCropLayer(player, state, value != 0);
+    }))),
+    /** The value is an index into the placements. */
+    RestorePlacement(server(intPacket((player, stack, manipulator, state, value) -> {
+        if (state.config.placeMode != PlaceMode.SCHEMATIC || value < 0 || value >= state.config.placements.size()) return;
+
+        ItemMatterManipulator.cancelCrop(state);
+        state.config.action = null;
+        state.config.restorePlacement(state.config.placements.get(value));
     }))),
     ToggleKeepBlocksInEmptySpace(server(simple((player, stack, manipulator, state) -> {
         state.config.keepBlocksInEmptySpace = !state.config.keepBlocksInEmptySpace;
@@ -266,7 +309,7 @@ public enum Messages {
         state.config.coordC = null;
     }))),
     GetRequiredItems(server(intPacket((player, stack, manipulator, state, value) -> {
-        if (state.config.placeMode != PlaceMode.COPYING) { return; }
+        if (!state.config.isCopying()) { return; }
 
         MMUtils.createPlanImpl(player, state, manipulator, value);
     }))),
@@ -483,8 +526,16 @@ public enum Messages {
     ;
 
     /** Other modes have their own use for the coordinates, which shouldn't affect the schematic. */
-    private static void clearSchematic(MMState state) {
-        if (state.config.placeMode == PlaceMode.COPYING) state.config.schematic = null;
+    private static void clearCoords(MMState state) {
+        state.config.cropStart = null;
+        state.config.action = null;
+        state.config.coordA = null;
+        state.config.coordB = null;
+        state.config.coordC = null;
+        state.config.coordAOffset = null;
+        state.config.coordBOffset = null;
+        state.config.coordCOffset = null;
+        state.config.cableCorners = null;
     }
 
     private ISimplePacketHandler<? extends SimplePacket> handler;

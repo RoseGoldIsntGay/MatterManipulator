@@ -94,7 +94,7 @@ public class FSMAnalyzer extends FSM<FSMAnalyzer.State, FSMAnalyzer> {
     @FSM.Event(State.NAMES.INIT_ANALYZER)
     protected boolean initAnalyzer() {
         analyzer = switch (state.config.placeMode) {
-            case COPYING, MOVING -> new FSMAnalysisAnalyzer(state, world, blocks);
+            case COPYING, SCHEMATIC, MOVING -> new FSMAnalysisAnalyzer(state, world, blocks);
             case GEOMETRY -> new FSMGeomAnalyzer(state, world, blocks);
             case EXCHANGING -> new FSMExchangeAnalyzer(state, world, blocks);
             case CABLES -> new FSMCableAnalyzer(state, world, blocks);

@@ -3,6 +3,7 @@ package com.recursive_pineapple.matter_manipulator.common.items.manipulator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 import javax.annotation.Nullable;
 
@@ -36,9 +37,12 @@ public class MMConfig {
     public Shape shape = Shape.LINE;
 
     public Location coordA, coordB, coordC;
-    /** Copying mode only: when set, this is copied instead of the region between coord A and coord B. */
+    /** What's pasted in schematic mode, and which part of it. */
     @Nullable
     public SchematicRef schematic;
+    /** The first corner of the crop that's being marked, in the schematic's own coordinates. */
+    @Nullable
+    public Vector3i cropStart;
     /** When true, blocks in the world are left alone where the schematic is empty, instead of being removed. */
     public boolean keepBlocksInEmptySpace = false;
     /** When true, pasting over an earlier version of a schematic leaves blocks that were changed by hand alone. */
@@ -85,20 +89,153 @@ public class MMConfig {
      */
     public boolean shouldCopyAEPatterns = false;
 
+    /** Whether a schematic is loaded and being used. */
     public boolean usesSchematic() {
-        return schematic != null && placeMode == PlaceMode.COPYING;
+        return schematic != null && placeMode == PlaceMode.SCHEMATIC;
     }
+
+    /** Whether something is being pasted, which is either a region or a schematic. */
+    public boolean isCopying() {
+        return placeMode == PlaceMode.COPYING || placeMode == PlaceMode.SCHEMATIC;
+    }
+
+    // #region Cropping
+
+    /**
+     * Gets where the schematic's first block goes, even when it's cropped away.
+     * Coord C is where the first block that's left goes.
+     */
+    @Nullable
+    public Location getSchematicOrigin() {
+        if (schematic == null || coordC == null) return null;
+
+        Vector3i offset = rotate(schematic.getMin());
+
+        return coordC.clone().offset(-offset.x, -offset.y, -offset.z);
+    }
+
+    private void setSchematic(SchematicRef schematic, @Nullable Location origin) {
+        this.schematic = schematic;
+
+        if (origin == null) return;
+
+        Vector3i offset = rotate(schematic.getMin());
+
+        coordC = origin.clone().offset(offset.x, offset.y, offset.z);
+    }
+
+    /** Changes the schematic or its crop, without moving it in the world. */
+    public void replaceSchematic(SchematicRef schematic) {
+        setSchematic(schematic, getSchematicOrigin());
+    }
+
+    private Vector3i rotate(Vector3i v) {
+        return transform == null ? v : transform.apply(v);
+    }
+
+    private Vector3i unrotate(Vector3i v) {
+        return transform == null ? v : transform.applyInverse(v);
+    }
+
+    /** Converts a position in the world to the closest one in the schematic. Requires a paste location. */
+    public Vector3i toSchematic(Vector3i v) {
+        Location origin = getSchematicOrigin();
+
+        return unrotate(new Vector3i(v).sub(origin.toVec()))
+            .max(new Vector3i())
+            .min(schematic.getSize().sub(1, 1, 1));
+    }
+
+    /** Gets the box in the world between two positions in the schematic. Requires a paste location. */
+    public VoxelAABB getSchematicBox(Vector3i a, Vector3i b) {
+        Vector3i origin = getSchematicOrigin().toVec();
+
+        return new VoxelAABB(rotate(new Vector3i(a)).add(origin), rotate(new Vector3i(b)).add(origin));
+    }
+
+    /** The offset from the schematic's first block to its lowest corner in the world. */
+    private Vector3i getLowestCorner() {
+        return rotate(schematic.getSize().sub(1, 1, 1)).min(new Vector3i());
+    }
+
+    /**
+     * Gets a corner of the crop, relative to the whole schematic's lowest corner in the world.
+     *
+     * @param high Whether to get the corner with the highest coordinates, or the one with the lowest
+     */
+    public Vector3i getCropCorner(boolean high) {
+        Vector3i a = rotate(schematic.getMin()), b = rotate(schematic.getMax());
+
+        return (high ? a.max(b) : a.min(b)).sub(getLowestCorner());
+    }
+
+    /** Moves a corner of the crop, up to the opposite one. See {@link #getCropCorner(boolean)}. */
+    public void setCropCorner(boolean high, Vector3i corner) {
+        Vector3i other = getCropCorner(!high);
+        Vector3i moved = high ? new Vector3i(corner).max(other) : new Vector3i(corner).min(other);
+
+        setCropCorners(moved, other);
+    }
+
+    private void setCropCorners(Vector3i a, Vector3i b) {
+        Vector3i lowest = getLowestCorner();
+        Vector3i last = rotate(schematic.getSize().sub(1, 1, 1)).absolute();
+
+        Vector3i a2 = new Vector3i(a).max(new Vector3i()).min(last).add(lowest);
+        Vector3i b2 = new Vector3i(b).max(new Vector3i()).min(last).add(lowest);
+
+        replaceSchematic(
+            schematic.withCrop(unrotate(a2), unrotate(b2))
+        );
+    }
+
+    /**
+     * Moves the crop up or down by its height. If nothing is cropped vertically, it becomes the first layer.
+     *
+     * @return false when there are no more layers in that direction
+     */
+    public boolean moveCropLayer(boolean up) {
+        Vector3i low = getCropCorner(false), high = getCropCorner(true);
+        int last = Math.abs(rotate(schematic.getSize().sub(1, 1, 1)).y);
+
+        if (low.y == 0 && high.y == last) {
+            low.y = high.y = up ? 0 : last;
+        } else {
+            int height = high.y - low.y + 1;
+
+            if (up ? high.y == last : low.y == 0) return false;
+
+            // the last step can be smaller, but the crop stays as high as it was
+            low.y = Math.max(0, Math.min(last - height + 1, low.y + (up ? height : -height)));
+            high.y = low.y + height - 1;
+        }
+
+        setCropCorners(low, high);
+
+        return true;
+    }
+
+    // #endregion
 
     /** Gets the record of what was pasted at the current paste location, with the same rotation and stacking. */
     @Nullable
     public SchematicPlacement getPlacement() {
-        if (coordC == null) return null;
+        Location origin = getSchematicOrigin();
+
+        if (origin == null) return null;
 
         for (SchematicPlacement placement : placements) {
-            if (placement.isAt(coordC, transform, arraySpan)) return placement;
+            if (placement.isAt(origin, transform, arraySpan)) return placement;
         }
 
         return null;
+    }
+
+    /** Goes back to something that was pasted earlier. */
+    public void restorePlacement(SchematicPlacement placement) {
+        transform = placement.transform == null ? null : placement.transform.copy();
+        arraySpan = placement.arraySpan == null ? null : new Vector3i(placement.arraySpan);
+        setSchematic(placement.latest, placement.location);
     }
 
     /** Gets the earlier versions of the schematic that manual changes are detected with, empty if this isn't an update. */
@@ -112,7 +249,7 @@ public class MMConfig {
     public void startPlacement() {
         SchematicPlacement placement = getPlacement();
 
-        if (placement == null) placement = new SchematicPlacement(coordC, transform, arraySpan);
+        if (placement == null) placement = new SchematicPlacement(getSchematicOrigin(), transform, arraySpan);
 
         placement.start(schematic);
 
@@ -128,16 +265,20 @@ public class MMConfig {
      * Schematics have their own coordinate space, but count as being in the same world as the paste location.
      */
     public Location getSourceA() {
-        if (!usesSchematic()) return coordA;
-
-        return coordC == null ? null : new Location(coordC.worldId, 0, 0, 0);
+        return placeMode == PlaceMode.SCHEMATIC ? getSchematicCorner(false) : coordA;
     }
 
     /** Gets the second corner of what's being copied or moved. See {@link #getSourceA()}. */
     public Location getSourceB() {
-        if (!usesSchematic()) return coordB;
+        return placeMode == PlaceMode.SCHEMATIC ? getSchematicCorner(true) : coordB;
+    }
 
-        return coordC == null ? null : new Location(coordC.worldId, schematic.sizeX - 1, schematic.sizeY - 1, schematic.sizeZ - 1);
+    private Location getSchematicCorner(boolean max) {
+        if (schematic == null || coordC == null) return null;
+
+        Vector3i corner = max ? schematic.getMax() : schematic.getMin();
+
+        return new Location(coordC.worldId, corner.x, corner.y, corner.z);
     }
 
     public Location getCoordA(World world, Vector3i lookingAt) {
@@ -351,6 +492,7 @@ public class MMConfig {
         result = prime * result + Boolean.hashCode(keepBlocksInEmptySpace);
         result = prime * result + Boolean.hashCode(keepManualChanges);
         result = prime * result + placements.hashCode();
+        result = prime * result + Objects.hashCode(cropStart);
         result = prime * result + ((coordAOffset == null) ? 0 : coordAOffset.hashCode());
         result = prime * result + ((coordBOffset == null) ? 0 : coordBOffset.hashCode());
         result = prime * result + ((coordCOffset == null) ? 0 : coordCOffset.hashCode());
@@ -402,6 +544,7 @@ public class MMConfig {
         if (keepBlocksInEmptySpace != other.keepBlocksInEmptySpace) return false;
         if (keepManualChanges != other.keepManualChanges) return false;
         if (!placements.equals(other.placements)) return false;
+        if (!Objects.equals(cropStart, other.cropStart)) return false;
         if (coordAOffset == null) {
             if (other.coordAOffset != null) return false;
         } else if (!coordAOffset.equals(other.coordAOffset)) return false;

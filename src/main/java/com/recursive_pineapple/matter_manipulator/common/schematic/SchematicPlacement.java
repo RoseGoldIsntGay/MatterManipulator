@@ -15,7 +15,10 @@ public class SchematicPlacement {
 
     /** The older ones only matter for blocks that later versions didn't get to replacing. */
     private static final int MAX_VERSIONS = 4;
+    /** Versions count more than once when separate parts of them were pasted. */
+    private static final int MAX_PARTS = 16;
 
+    /** Where the schematic's first block goes, even when it's cropped away. */
     public Location location;
     @Nullable
     public Transform transform;
@@ -50,22 +53,72 @@ public class SchematicPlacement {
 
     /** Called when a schematic starts being pasted here. */
     public void start(SchematicRef ref) {
-        if (latest != null && !latest.id.equals(ref.id)) addVersion(latest);
+        if (isUnfinishedVersion(ref)) addVersion(latest);
 
         latest = ref;
     }
 
     /** Called when everything in a schematic was pasted here. */
     public void finish(SchematicRef ref) {
-        if (latest != null && latest.id.equals(ref.id)) addVersion(ref);
+        if (latest != null && latest.isSamePaste(ref)) addVersion(ref);
+    }
+
+    /**
+     * Whether the last paste has to count as a version even though it may not have been finished.
+     * That's not the case when only its crop was changed since, as what it didn't get to may still be the terrain.
+     */
+    private boolean isUnfinishedVersion(SchematicRef next) {
+        if (latest == null || latest.isSamePaste(next)) return false;
+
+        return !latest.id.equals(next.id) || versions.stream().anyMatch(version -> !version.id.equals(next.id));
     }
 
     private void addVersion(SchematicRef ref) {
-        versions.removeIf(version -> version.id.equals(ref.id));
+        // pasting one part after another adds up, but the parts are only next to each other when there's a single copy
+        if (orDefault(arraySpan).equals(new Vector3i())) {
+            for (int i = 0; i < versions.size(); i++) {
+                SchematicRef merged = merge(versions.get(i), ref);
+
+                if (merged == null) continue;
+
+                ref = merged;
+                versions.remove(i);
+                // it may fit together with one that was skipped now
+                i = -1;
+            }
+        } else {
+            SchematicRef added = ref;
+            versions.removeIf(version -> version.isSamePaste(added));
+        }
+
         versions.add(ref);
 
-        while (versions.size() > MAX_VERSIONS)
+        while (versions.size() > MAX_PARTS || versions.stream().map(version -> version.id).distinct().count() > MAX_VERSIONS)
             versions.remove(0);
+    }
+
+    /** @return both parts of the same schematic as one, or null when that isn't a box */
+    @Nullable
+    private static SchematicRef merge(SchematicRef a, SchematicRef b) {
+        if (!a.id.equals(b.id)) return null;
+
+        Vector3i minA = a.getMin(), maxA = a.getMax(), minB = b.getMin(), maxB = b.getMax();
+        Vector3i min = new Vector3i(minA).min(minB), max = new Vector3i(maxA).max(maxB);
+
+        boolean aIsAll = min.equals(minA) && max.equals(maxA);
+        boolean bIsAll = min.equals(minB) && max.equals(maxB);
+        int different = 0;
+
+        for (int axis = 0; axis < 3; axis++) {
+            if (minA.get(axis) == minB.get(axis) && maxA.get(axis) == maxB.get(axis)) continue;
+
+            different++;
+
+            // there's a gap between them
+            if (Math.max(minA.get(axis), minB.get(axis)) > Math.min(maxA.get(axis), maxB.get(axis)) + 1) return null;
+        }
+
+        return aIsAll || bIsAll || different <= 1 ? b.withCrop(min, max) : null;
     }
 
     /**
@@ -77,7 +130,7 @@ public class SchematicPlacement {
     public List<SchematicRef> getVersionsBefore(SchematicRef ref) {
         List<SchematicRef> out = new ArrayList<>(versions);
 
-        if (latest != null && !latest.id.equals(ref.id) && out.stream().noneMatch(version -> version.id.equals(latest.id))) out.add(latest);
+        if (isUnfinishedVersion(ref) && out.stream().noneMatch(version -> version.isSamePaste(latest))) out.add(latest);
 
         return out;
     }

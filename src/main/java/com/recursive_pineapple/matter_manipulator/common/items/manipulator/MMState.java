@@ -99,7 +99,6 @@ import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods.Names;
 
-import org.joml.Vector3f;
 import org.joml.Vector3i;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -186,7 +185,7 @@ public class MMState {
         return copy;
     }
 
-    private static final int LASTEST_JSON_VERSION = 3;
+    private static final int LASTEST_JSON_VERSION = 4;
     private static final int LASTEST_DATA_VERSION = 0;
 
     private static void migrateJson(JsonObject obj) {
@@ -233,6 +232,19 @@ public class MMState {
             }
 
             version = 3;
+        }
+
+        if (version == 3) {
+            // schematics used to be a part of copying mode
+            if (
+                obj.get("config") instanceof JsonObject config && config.has("schematic") &&
+                    config.has("placeMode") &&
+                    PlaceMode.COPYING.name().equals(config.get("placeMode").getAsString())
+            ) {
+                config.addProperty("placeMode", PlaceMode.SCHEMATIC.name());
+            }
+
+            version = 4;
         }
 
         obj.addProperty("jv", version);
@@ -415,7 +427,7 @@ public class MMState {
      */
     public List<PendingBlock> getPendingBlocks(ManipulatorTier tier, World world, DistanceFilter filter) {
         return switch (config.placeMode) {
-            case COPYING, MOVING -> getAnalysis(world, filter);
+            case COPYING, SCHEMATIC, MOVING -> getAnalysis(world, filter);
             case GEOMETRY -> getGeomPendingBlocks(world, filter);
             case EXCHANGING -> getExchangeBlocks(tier, world, filter);
             case CABLES -> getCableBlocks(world);
@@ -462,7 +474,7 @@ public class MMState {
 
         if (source == null) return new ArrayList<>();
 
-        Transform t = config.placeMode == PlaceMode.COPYING ? getTransform() : null;
+        Transform t = config.isCopying() ? getTransform() : null;
 
         if (t != null) t.cacheRotation();
 
@@ -498,13 +510,13 @@ public class MMState {
 
         // MOVING's result is only used visually since it has a special build algorithm
         RegionAnalysis analysis = BlockAnalyzer
-            .analyzeRegion(source, coordA, coordB, config.placeMode == PlaceMode.COPYING, clipMin, clipMax, keepSource);
+            .analyzeRegion(source, coordA, coordB, config.isCopying(), clipMin, clipMax, keepSource);
 
-        if (config.placeMode == PlaceMode.COPYING) {
+        if (config.isCopying()) {
             applySmartCopySubstitutions(source, analysis.blocks, coordA);
         }
 
-        if (config.placeMode == PlaceMode.COPYING) {
+        if (config.isCopying()) {
             // apply rotation
             for (PendingBlock block : analysis.blocks) {
                 Vector3i v = t.apply(block.toVec());
@@ -1402,9 +1414,7 @@ public class MMState {
     public static Vector3i toSource(int x, int y, int z, Transform t) {
         if (t == null) return new Vector3i(x, y, z);
 
-        Vector3f v = new Vector3f(x, y, z).mulDirection(t.getRotation());
-
-        return new Vector3i(Math.round(v.x), Math.round(v.y), Math.round(v.z));
+        return t.applyInverse(new Vector3i(x, y, z));
     }
 
     private static boolean hasOneSpecEach(WeightedSpecList... lists) {
@@ -1805,6 +1815,8 @@ public class MMState {
         EXCH_SET_REPLACE,
         PICK_CABLE,
         MARK_ARRAY,
+        MARK_CROP_A,
+        MARK_CROP_B,
     }
 
     public static enum BlockSelectMode {
@@ -1837,6 +1849,7 @@ public class MMState {
         COPYING,
         EXCHANGING,
         CABLES,
+        SCHEMATIC,
     }
 
 }

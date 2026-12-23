@@ -138,6 +138,7 @@ import com.recursive_pineapple.matter_manipulator.common.building.PortableItemSt
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.ItemMatterManipulator;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.Location;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState;
+import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.networking.Messages;
 import com.recursive_pineapple.matter_manipulator.common.utils.Mods.Names;
 
@@ -1439,6 +1440,11 @@ public class MMUtils {
         state = state.clone();
 
         boolean schematic = state.config.usesSchematic();
+
+        if (!schematic && state.config.placeMode == PlaceMode.SCHEMATIC) {
+            sendErrorToPlayer(player, "mm.schematic.error.none_loaded");
+            return;
+        }
 
         if (!schematic && !Location.areCompatible(state.config.coordA, state.config.coordB)) {
             sendErrorToPlayer(player, "mm.info.error.must_have_copy_region");

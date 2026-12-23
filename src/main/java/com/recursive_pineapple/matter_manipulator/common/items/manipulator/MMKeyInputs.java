@@ -27,12 +27,17 @@ public class MMKeyInputs {
     public static final KeyBinding PASTE = new KeyBinding("key.mm-paste", Keyboard.KEY_V, "key.mm");
     public static final KeyBinding RESET = new KeyBinding("key.mm-reset", Keyboard.KEY_Z, "key.mm");
 
+    public static final KeyBinding LAYER_UP = new KeyBinding("key.mm-layer-up", Keyboard.KEY_PRIOR, "key.mm");
+    public static final KeyBinding LAYER_DOWN = new KeyBinding("key.mm-layer-down", Keyboard.KEY_NEXT, "key.mm");
+
     public static void init() {
         ClientRegistry.registerKeyBinding(CONTROL);
         ClientRegistry.registerKeyBinding(CUT);
         ClientRegistry.registerKeyBinding(COPY);
         ClientRegistry.registerKeyBinding(PASTE);
         ClientRegistry.registerKeyBinding(RESET);
+        ClientRegistry.registerKeyBinding(LAYER_UP);
+        ClientRegistry.registerKeyBinding(LAYER_DOWN);
     }
 
     @SubscribeEvent
@@ -85,14 +90,26 @@ public class MMKeyInputs {
         }
 
         if (PASTE.isPressed()) {
-            // set the mode to copying if we aren't in a mode supports pasting (moving/copying)
-            if (state.config.placeMode != PlaceMode.COPYING && state.config.placeMode != PlaceMode.MOVING) {
+            // set the mode to copying if we aren't in a mode supports pasting (moving/copying/schematic)
+            if (!state.config.isCopying() && state.config.placeMode != PlaceMode.MOVING) {
                 Messages.SetPlaceMode.sendToServer(PlaceMode.COPYING);
             }
 
             Messages.MarkPaste.sendToServer();
 
             return;
+        }
+
+        if (state.config.usesSchematic()) {
+            if (LAYER_UP.isPressed()) {
+                Messages.MoveCropLayer.sendToServer(1);
+                return;
+            }
+
+            if (LAYER_DOWN.isPressed()) {
+                Messages.MoveCropLayer.sendToServer(0);
+                return;
+            }
         }
 
         if (RESET.isPressed()) {
@@ -102,12 +119,7 @@ public class MMKeyInputs {
                 return;
             }
 
-            Messages.ClearCoords.sendToServer();
-
-            if (InteractionConfig.resetTransform) {
-                Messages.ClearTransform.sendToServer();
-                Messages.ResetArray.sendToServer();
-            }
+            Messages.ResetCoords.sendToServer(InteractionConfig.resetTransform ? 1 : 0);
 
             return;
         }
@@ -132,5 +144,7 @@ public class MMKeyInputs {
         COPY.unpressKey();
         PASTE.unpressKey();
         RESET.unpressKey();
+        LAYER_UP.unpressKey();
+        LAYER_DOWN.unpressKey();
     }
 }

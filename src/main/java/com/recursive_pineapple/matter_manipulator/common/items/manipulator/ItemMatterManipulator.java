@@ -96,6 +96,7 @@ import com.recursive_pineapple.matter_manipulator.GlobalMMConfig;
 import com.recursive_pineapple.matter_manipulator.MMMod;
 import com.recursive_pineapple.matter_manipulator.client.gui.DirectionDrawable;
 import com.recursive_pineapple.matter_manipulator.client.gui.RadialMenuBuilder;
+import com.recursive_pineapple.matter_manipulator.client.gui.RadialMenuBuilder.RadialMenuOptionBuilderBranch;
 import com.recursive_pineapple.matter_manipulator.client.gui.SchematicScreen;
 import com.recursive_pineapple.matter_manipulator.common.building.BlockSpec;
 import com.recursive_pineapple.matter_manipulator.common.building.IBuildable;
@@ -118,6 +119,7 @@ import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMSta
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.PlaceMode;
 import com.recursive_pineapple.matter_manipulator.common.items.manipulator.MMState.Shape;
 import com.recursive_pineapple.matter_manipulator.common.networking.Messages;
+import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicPlacement;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicStore;
 import com.recursive_pineapple.matter_manipulator.common.schematic.SchematicUpdate;
 import com.recursive_pineapple.matter_manipulator.common.utils.MMUtils;
@@ -172,6 +174,9 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
     public static final int ALLOW_MOVING = 0b1 << counter++;
     public static final int ALLOW_CABLES = 0b1 << counter++;
     public static final int ALLOW_SMART_COPY = 0b1 << counter++;
+
+    /** More of them don't fit in a radial menu. */
+    private static final int MAX_PREVIOUS_PASTES = 5;
 
     public static final int ALL_MODES = ALLOW_GEOMETRY | ALLOW_COPYING | ALLOW_EXCHANGING | ALLOW_MOVING | ALLOW_CABLES;
 
@@ -550,6 +555,8 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     case EXCH_SET_TARGET -> "mm.tooltip.pending_action.exch_set_target";
                     case PICK_CABLE -> "mm.tooltip.pending_action.pick_cable";
                     case MARK_ARRAY -> "mm.tooltip.pending_action.mark_array";
+                    case MARK_CROP_A -> "mm.tooltip.pending_action.mark_crop_a";
+                    case MARK_CROP_B -> "mm.tooltip.pending_action.mark_crop_b";
                 }));
             }
 
@@ -560,6 +567,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     case COPYING -> "mm.tooltip.mode.copying";
                     case EXCHANGING -> "mm.tooltip.mode.exchanging";
                     case CABLES -> "mm.tooltip.mode.cables";
+                    case SCHEMATIC -> "mm.tooltip.mode.schematic";
                 }));
             }
 
@@ -588,11 +596,17 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 addInfoLine(desc, "mm.tooltip.volume_block", state.config.volumes);
             }
 
-            if (state.config.placeMode == PlaceMode.COPYING) {
-                if (state.config.schematic != null) {
-                    addInfoLine(desc, "mm.tooltip.copying.schematic", state.config.schematic);
-                    addInfoLine(desc, "mm.tooltip.copying.empty_space", getEmptySpaceModeName(state));
-                    addInfoLine(desc, "mm.tooltip.copying.manual_changes", getManualChangesModeName(state));
+            if (state.config.isCopying()) {
+                if (state.config.placeMode == PlaceMode.SCHEMATIC) {
+                    addInfoLine(desc, "mm.tooltip.schematic", state.config.schematic);
+
+                    if (state.config.schematic != null && state.config.schematic.isCropped()) {
+                        Vector3i size = state.config.schematic.getCroppedSize();
+                        addInfoLine(desc, "mm.tooltip.schematic.crop", String.format("%dx%dx%d", size.x, size.y, size.z));
+                    }
+
+                    addInfoLine(desc, "mm.tooltip.schematic.empty_space", getEmptySpaceModeName(state));
+                    addInfoLine(desc, "mm.tooltip.schematic.manual_changes", getManualChangesModeName(state));
                 } else {
                     addInfoLine(desc, "mm.tooltip.copying.copy_a", state.config.coordA);
                     addInfoLine(desc, "mm.tooltip.copying.copy_b", state.config.coordB);
@@ -608,7 +622,9 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                         span.x + (span.x < 0 ? -1 : 1),
                         span.y + (span.y < 0 ? -1 : 1),
                         span.z + (span.z < 0 ? -1 : 1)));
+            }
 
+            if (state.config.placeMode == PlaceMode.COPYING) {
                 addInfoLine(desc, "mm.tooltip.copying.wireless_link", state.config.linkExternalHubs,
                     on -> StatCollector.translateToLocal(on ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off"));
 
@@ -869,9 +885,66 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 state.config.action = null;
                 return true;
             }
+            case MARK_CROP_A: {
+                if (!canCrop(world, state)) {
+                    cancelCrop(state);
+                    return true;
+                }
+
+                state.config.cropStart = state.config.toSchematic(MMUtils.getLookingAtLocation(player));
+                state.config.action = PendingAction.MARK_CROP_B;
+                return true;
+            }
+            case MARK_CROP_B: {
+                if (canCrop(world, state) && state.config.cropStart != null) {
+                    Vector3i end = state.config.toSchematic(MMUtils.getLookingAtLocation(player));
+                    state.config.replaceSchematic(state.config.schematic.withCrop(state.config.cropStart, end));
+                }
+
+                cancelCrop(state);
+                return true;
+            }
         }
 
         return false;
+    }
+
+    private static boolean canCrop(World world, MMState state) {
+        return state.config.usesSchematic() && state.config.coordC != null && state.config.coordC.isInWorld(world);
+    }
+
+    /**
+     * Stops marking a crop.
+     *
+     * @return false if that wasn't being done
+     */
+    public static boolean cancelCrop(MMState state) {
+        state.config.cropStart = null;
+
+        if (state.config.action != PendingAction.MARK_CROP_A && state.config.action != PendingAction.MARK_CROP_B) return false;
+
+        state.config.action = null;
+
+        return true;
+    }
+
+    /** Shows and pastes the next or previous layer of the schematic. */
+    public static void moveCropLayer(EntityPlayer player, MMState state, boolean up) {
+        if (!state.config.usesSchematic()) return;
+
+        cancelCrop(state);
+
+        if (!state.config.moveCropLayer(up)) {
+            sendInfoToPlayer(player, "mm.info.no_more_layers");
+            return;
+        }
+
+        sendInfoToPlayer(
+            player,
+            "mm.info.crop_layers",
+            state.config.getCropCorner(false).y + 1,
+            state.config.getCropCorner(true).y + 1
+        );
     }
 
     /**
@@ -1178,7 +1251,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
     private void onMarkArray(World world, EntityPlayer player, ItemStack stack, MMState state) {
         Vector3i lookingAt = MMUtils.getLookingAtLocation(player);
 
-        if (!state.config.usesSchematic() && !Location.areCompatible(state.config.coordA, state.config.coordB)) {
+        if (state.config.placeMode != PlaceMode.SCHEMATIC && !Location.areCompatible(state.config.coordA, state.config.coordB)) {
             sendErrorToPlayer(player, "mm.info.error.cannot_mark_copy");
             state.config.arraySpan = null;
             return;
@@ -1283,6 +1356,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
         switch (state.config.placeMode) {
             case GEOMETRY:
             case COPYING:
+            case SCHEMATIC:
             case EXCHANGING:
             case CABLES: {
                 tickScheduledBuild(stack, player, ticksUsed, state, placeTicks);
@@ -1306,6 +1380,11 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
     private void tickScheduledBuild(ItemStack stack, EntityPlayer player, int ticksUsed, MMState state, int placeTicks) {
         if (ticksUsed < 10) return;
         if (ticksUsed == 10) {
+            if (state.config.placeMode == PlaceMode.SCHEMATIC && state.config.schematic == null) {
+                sendErrorToPlayer(player, "mm.schematic.error.none_loaded");
+                return;
+            }
+
             if (state.config.usesSchematic() && SchematicStore.get(player.worldObj, state.config.schematic.id) == null) {
                 sendErrorToPlayer(player, "mm.schematic.error.missing", state.config.schematic.name);
                 return;
@@ -1447,6 +1526,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             switch (state.config.placeMode) {
                 case GEOMETRY:
                 case COPYING:
+                case SCHEMATIC:
                 case EXCHANGING:
                 case CABLES: {
                     startSchematicPaste(player, stack, state);
@@ -1606,6 +1686,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 switch (initialState.config.placeMode) {
                     case GEOMETRY -> addGeometryOptions(builder, buildContext, heldStack, initialState);
                     case COPYING -> addCopyingOptions(builder, buildContext, heldStack, initialState);
+                    case SCHEMATIC -> addSchematicOptions(builder, buildContext, initialState);
                     case MOVING -> addMovingOptions(builder, buildContext, heldStack, initialState);
                     case EXCHANGING -> addExchangingOptions(builder, buildContext, heldStack);
                     case CABLES -> addCableOptions(builder, buildContext, heldStack);
@@ -1661,6 +1742,13 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     })
                 .done()
                 .option()
+                    .label(StatCollector.translateToLocal("mm.gui.schematic"))
+                    .hidden(!state.hasCap(ALLOW_COPYING))
+                    .onClicked(() -> {
+                        Messages.SetPlaceMode.sendToServer(PlaceMode.SCHEMATIC);
+                    })
+                .done()
+                .option()
                     .label(StatCollector.translateToLocal("mm.gui.exchanging"))
                     .hidden(!state.hasCap(ALLOW_EXCHANGING))
                     .onClicked(() -> {
@@ -1703,7 +1791,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     UIBuildContext buildContext2 = new UIBuildContext(buildContext.getPlayer());
                     TransformWindow transformWindow = new TransformWindow(buildContext2);
 
-                    if (state.config.placeMode != PlaceMode.COPYING) {
+                    if (!state.config.isCopying()) {
                         transformWindow.buildDirectionWidget();
                     }
 
@@ -1711,7 +1799,7 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                         case CABLES -> transformWindow.buildCableMode();
                         case EXCHANGING -> transformWindow.buildExchangeMode();
                         case MOVING -> transformWindow.buildMoveMode();
-                        case COPYING -> transformWindow.buildCopyMode();
+                        case COPYING, SCHEMATIC -> transformWindow.buildCopyMode();
                         case GEOMETRY -> transformWindow.buildGeomMode();
                     }
 
@@ -1833,6 +1921,61 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     Messages.MarkCopy.sendToServer();
                 })
             .done()
+            .pipe(this::addPlacingOptions)
+            .option()
+                .label(StatCollector.translateToLocal("mm.gui.mark_paste"))
+                .onClicked(() -> {
+                    Messages.MarkPaste.sendToServer();
+                })
+            .done()
+            .branch()
+                .label(StatCollector.translateToLocal("mm.gui.advanced_options"))
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.wireless_link_hub",
+                        StatCollector.translateToLocal(initialState.config.linkExternalHubs ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
+                    .onClicked(() -> {
+                        Messages.SetLinkExternalHubs.sendToServer();
+                    })
+                .done()
+                .option()
+                    .hidden(!initialState.hasCap(ALLOW_SMART_COPY))
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.smart_copy.cribs_to_proxies",
+                        StatCollector.translateToLocal(initialState.config.replaceCribsWithProxies ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
+                    .onClicked(() -> {
+                        Messages.SetReplaceCribs.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.smart_copy.interface_mode",
+                        getInterfaceCopyModeName(initialState.config.interfaceCopyMode)))
+                    .onClicked(() -> {
+                        Messages.SetInterfaceCopyMode.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.smart_copy.p2p_interface_mode",
+                        getP2PInterfaceCopyModeName(initialState.config.p2pInterfaceCopyMode)))
+                    .onClicked(() -> {
+                        Messages.SetP2PInterfaceCopyMode.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.smart_copy.copy_ae_patterns",
+                        StatCollector.translateToLocal(initialState.config.shouldCopyAEPatterns ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
+                    .onClicked(() -> Messages.SetCopyAEPatterns.sendToServer())
+                .done()
+            .done();
+    }
+
+    private void addSchematicOptions(RadialMenuBuilder builder, UIBuildContext buildContext, MMState initialState) {
+        boolean loaded = initialState.config.usesSchematic();
+
+        var advanced = builder
             .option()
                 .label(StatCollector.translateToLocal("mm.gui.load_schematic"))
                 // the simpler handlers close the open screen afterwards
@@ -1840,6 +1983,104 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     SchematicScreen.open(initialState.config.schematic);
                 })
             .done()
+            .branch()
+                .label(StatCollector.translateToLocal("mm.gui.crop"))
+                .hidden(!loaded)
+                // clockwise from the right, so that the layers are at the bottom and the top
+                .option()
+                    .label(StatCollector.translateToLocal("mm.gui.reset"))
+                    .onClicked(() -> {
+                        Messages.ResetCrop.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(StatCollector.translateToLocal("mm.gui.crop.layer_down"))
+                    .onClicked(() -> {
+                        Messages.MoveCropLayer.sendToServer(0);
+                    })
+                .done()
+                .option()
+                    .label(StatCollector.translateToLocal("mm.gui.mark"))
+                    .onClicked(() -> {
+                        Messages.MarkCrop.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(StatCollector.translateToLocal("mm.gui.crop.layer_up"))
+                    .onClicked(() -> {
+                        Messages.MoveCropLayer.sendToServer(1);
+                    })
+                .done()
+            .done()
+            .pipe(this::addPlacingOptions)
+            .option()
+                .label(StatCollector.translateToLocal("mm.gui.mark_paste"))
+                .onClicked(() -> {
+                    Messages.MarkPaste.sendToServer();
+                })
+            .done()
+            .branch()
+                .label(StatCollector.translateToLocal("mm.gui.advanced_options"))
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.empty_space",
+                        getEmptySpaceModeName(initialState)))
+                    .onClicked(() -> {
+                        Messages.ToggleKeepBlocksInEmptySpace.sendToServer();
+                    })
+                .done()
+                .option()
+                    .label(() -> StatCollector.translateToLocalFormatted(
+                        "mm.gui.manual_changes",
+                        getManualChangesModeName(initialState)))
+                    .onClicked(() -> {
+                        Messages.ToggleKeepManualChanges.sendToServer();
+                    })
+                .done();
+
+        addPreviousPastes(advanced, buildContext, initialState);
+
+        advanced.done();
+    }
+
+    private void addPreviousPastes(RadialMenuOptionBuilderBranch<RadialMenuBuilder> builder, UIBuildContext buildContext, MMState initialState) {
+        List<SchematicPlacement> placements = initialState.config.placements;
+
+        var branch = builder
+            .branch()
+                .label(StatCollector.translateToLocal("mm.gui.previous_pastes"))
+                .hidden(placements.stream().noneMatch(placement -> canRestore(buildContext.getPlayer(), placement)));
+
+        int count = 0;
+
+        // most recent first
+        for (int i = placements.size() - 1; i >= 0 && count < MAX_PREVIOUS_PASTES; i--) {
+            SchematicPlacement placement = placements.get(i);
+
+            if (!canRestore(buildContext.getPlayer(), placement)) continue;
+
+            int index = i;
+            count++;
+
+            branch
+                .option()
+                    .label(String.format("%s %d, %d, %d", placement.latest.name, placement.location.x, placement.location.y, placement.location.z))
+                    .onClicked(() -> {
+                        Messages.RestorePlacement.sendToServer(index);
+                    })
+                .done();
+        }
+
+        branch.done();
+    }
+
+    private static boolean canRestore(EntityPlayer player, SchematicPlacement placement) {
+        return placement.latest != null && placement.location != null && placement.location.isInWorld(player.worldObj);
+    }
+
+    /** The options that anything that gets pasted has. */
+    private void addPlacingOptions(RadialMenuBuilder builder) {
+        builder
             .branch()
                 .label(StatCollector.translateToLocal("mm.gui.edit_stack"))
                 .option()
@@ -1892,77 +2133,6 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     .onClicked(() -> {
                         Messages.GetRequiredItems.sendToServer(MMUtils.PLAN_AUTO_SUBMIT);
                     })
-                .done()
-            .done()
-            .option()
-                .label(StatCollector.translateToLocal("mm.gui.mark_paste"))
-                .onClicked(() -> {
-                    Messages.MarkPaste.sendToServer();
-                })
-            .done()
-            .branch()
-                .label(StatCollector.translateToLocal("mm.gui.advanced_options"))
-                .option()
-                    .hidden(!initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.empty_space",
-                        getEmptySpaceModeName(initialState)))
-                    .onClicked(() -> {
-                        Messages.ToggleKeepBlocksInEmptySpace.sendToServer();
-                    })
-                .done()
-                .option()
-                    .hidden(!initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.manual_changes",
-                        getManualChangesModeName(initialState)))
-                    .onClicked(() -> {
-                        Messages.ToggleKeepManualChanges.sendToServer();
-                    })
-                .done()
-                .option()
-                    // schematics have nothing these apply to
-                    .hidden(initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.wireless_link_hub",
-                        StatCollector.translateToLocal(initialState.config.linkExternalHubs ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
-                    .onClicked(() -> {
-                        Messages.SetLinkExternalHubs.sendToServer();
-                    })
-                .done()
-                .option()
-                    .hidden(initialState.config.usesSchematic() || !initialState.hasCap(ALLOW_SMART_COPY))
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.smart_copy.cribs_to_proxies",
-                        StatCollector.translateToLocal(initialState.config.replaceCribsWithProxies ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
-                    .onClicked(() -> {
-                        Messages.SetReplaceCribs.sendToServer();
-                    })
-                .done()
-                .option()
-                    .hidden(initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.smart_copy.interface_mode",
-                        getInterfaceCopyModeName(initialState.config.interfaceCopyMode)))
-                    .onClicked(() -> {
-                        Messages.SetInterfaceCopyMode.sendToServer();
-                    })
-                .done()
-                .option()
-                    .hidden(initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.smart_copy.p2p_interface_mode",
-                        getP2PInterfaceCopyModeName(initialState.config.p2pInterfaceCopyMode)))
-                    .onClicked(() -> {
-                        Messages.SetP2PInterfaceCopyMode.sendToServer();
-                    })
-                .done()
-                .option()
-                    .hidden(initialState.config.usesSchematic())
-                    .label(() -> StatCollector.translateToLocalFormatted(
-                        "mm.gui.smart_copy.copy_ae_patterns",
-                        StatCollector.translateToLocal(initialState.config.shouldCopyAEPatterns ? "mm.gui.smart_copy.on" : "mm.gui.smart_copy.off")))
-                    .onClicked(() -> Messages.SetCopyAEPatterns.sendToServer())
                 .done()
             .done();
     }
@@ -2119,6 +2289,8 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
         Copy,
         CopyA,
         CopyB,
+        CropA,
+        CropB,
         Paste,
         Stack
     }
@@ -2227,6 +2399,8 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             case Copy -> new Vector3i(0);
             case CopyA -> currState.config.coordA == null ? null : currState.config.coordA.toVec();
             case CopyB -> currState.config.coordB == null ? null : currState.config.coordB.toVec();
+            case CropA -> currState.config.usesSchematic() ? currState.config.getCropCorner(false) : new Vector3i();
+            case CropB -> currState.config.usesSchematic() ? currState.config.getCropCorner(true) : new Vector3i();
             case Paste -> currState.config.coordC == null ? null : currState.config.coordC.toVec();
             case Stack -> currState.config.arraySpan;
         };
@@ -2274,6 +2448,16 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
             Vector3i loc = getTransformLocation(player, coord, currState);
 
             component.set(loc, i);
+
+            if (coord == Coord.CropA || coord == Coord.CropB) {
+                if (!currState.config.usesSchematic()) return;
+
+                currState.config.setCropCorner(coord == Coord.CropB, loc);
+                ItemMatterManipulator.setState(player.getHeldItem(), currState);
+
+                (coord == Coord.CropA ? Messages.SetCropA : Messages.SetCropB).sendToServer(loc);
+                return;
+            }
 
             if (coord == Coord.Copy) {
                 moveCableCorners(currState, loc);
@@ -2421,7 +2605,11 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                 Vector3i size;
                 VoxelAABB deltas;
 
-                if (coord == Coord.Paste) {
+                if (coord == Coord.CropA || coord == Coord.CropB) {
+                    deltas = currState.config.usesSchematic() ?
+                        new VoxelAABB(currState.config.getCropCorner(false), currState.config.getCropCorner(true)) :
+                        null;
+                } else if (coord == Coord.Paste) {
                     deltas = currState.config.getPasteVisualDeltas(null, false);
                 } else {
                     deltas = currState.config.getCopyVisualDeltas(null);
@@ -2491,6 +2679,19 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
                     new Column()
                         .setAlignment(MainAxisAlignment.CENTER, CrossAxisAlignment.START)
                         .widgets(widget)).fillParent());
+        }
+
+        private Widget makeCoordinateEditors(String header, Coord coord) {
+            return new Column()
+                .setAlignment(MainAxisAlignment.START, CrossAxisAlignment.END)
+                .widgets(
+                    makeHeader(StatCollector.translateToLocal(header)),
+                    padding(2, 2),
+                    makeCoordinateEditor(buildContext.getPlayer(), coord, CoordComponent.X),
+                    padding(2, 2),
+                    makeCoordinateEditor(buildContext.getPlayer(), coord, CoordComponent.Y),
+                    padding(2, 2),
+                    makeCoordinateEditor(buildContext.getPlayer(), coord, CoordComponent.Z));
         }
 
         public void buildCopyMode() {
@@ -2600,7 +2801,19 @@ public class ItemMatterManipulator extends Item implements ISpecialElectricItem,
 
             Widget[] right, lessRight;
 
-            if (Minecraft.getMinecraft().gameSettings.guiScale <= 2) {
+            if (getState(buildContext.getPlayer().getHeldItem()).config.placeMode == PlaceMode.SCHEMATIC) {
+                right = new Widget[] {
+                    makeCoordinateEditors("mm.transform.header.crop_a", Coord.CropA),
+                    padding(10, 4),
+                    makeCoordinateEditors("mm.transform.header.crop_b", Coord.CropB),
+                };
+
+                lessRight = new Widget[] {
+                    makeCoordinateEditors("mm.transform.header.paste", Coord.Paste),
+                    padding(10, 4),
+                    makeCoordinateEditors("mm.transform.header.stacking", Coord.Stack),
+                };
+            } else if (Minecraft.getMinecraft().gameSettings.guiScale <= 2) {
                 right = new Widget[] {
                     makeHeader(StatCollector.translateToLocal("mm.transform.header.copy")),
                     padding(2, 2),

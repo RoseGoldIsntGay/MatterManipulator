@@ -133,7 +133,7 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
 
     @FSM.Event(State.NAMES.INIT_REGION)
     protected boolean initRegionAnalyzer() {
-        boolean checkTiles = state.config.placeMode == MMState.PlaceMode.COPYING;
+        boolean checkTiles = state.config.isCopying();
         regionAnalyzer = new FSMRegionAnalyzer(sourceWorld, state.config.getSourceA(), state.config.getSourceB(), checkTiles, blocks);
         getScheduler().scheduleWork(regionAnalyzer);
         return true;
@@ -167,12 +167,12 @@ public class FSMAnalysisAnalyzer extends FSM<FSMAnalysisAnalyzer.State, FSMAnaly
 
     @FSM.Transition(from = State.NAMES.SELECT_MODE, to = State.NAMES.INIT_SMART_COPY)
     protected boolean isCopyMode() {
-        return state.config.placeMode == MMState.PlaceMode.COPYING;
+        return state.config.isCopying();
     }
 
     @FSM.Transition(from = State.NAMES.SELECT_MODE, to = State.NAMES.NON_COPY)
     protected boolean isNotCopyMode() {
-        return state.config.placeMode != MMState.PlaceMode.COPYING;
+        return !state.config.isCopying();
     }
 
     @FSM.Event(State.NAMES.NON_COPY)

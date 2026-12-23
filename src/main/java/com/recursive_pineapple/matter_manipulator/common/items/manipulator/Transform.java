@@ -114,6 +114,18 @@ public class Transform {
         return v;
     }
 
+    /** Undoes {@link #apply(Vector3i)}. */
+    public Vector3i applyInverse(Vector3i v) {
+        // the matrix is orthogonal, so the inverse of its transpose is itself
+        Vector3f v2 = new Vector3f(v).mulDirection(getRotation());
+
+        v.x = Math.round(v2.x);
+        v.y = Math.round(v2.y);
+        v.z = Math.round(v2.z);
+
+        return v;
+    }
+
     public VoxelAABB apply(VoxelAABB bb) {
         bb.a.sub(bb.origin);
         apply(bb.a);
